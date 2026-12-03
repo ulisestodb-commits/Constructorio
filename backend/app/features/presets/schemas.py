@@ -1,0 +1,106 @@
+"""Pydantic schemas for construction presets, waste coefficients, and material calculations."""
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field, NonNegativeFloat, field_validator
+
+PresetCategory = Literal[
+    "foundations",
+    "structure",
+    "masonry",
+    "roofing",
+    "subfloors",
+    "plastering",
+]
+PresetUnit = Literal["m2", "m3", "ml"]
+
+MaterialConsumptionMap = dict[str, NonNegativeFloat]
+
+
+def _validate_material_map(values: MaterialConsumptionMap) -> MaterialConsumptionMap:
+    """Ensure material keys are non-empty identifiers."""
+    cleaned: MaterialConsumptionMap = {}
+    for key, qty in values.items():
+        stripped = key.strip()
+        if not stripped:
+            raise ValueError("Material keys must be non-empty strings.")
+        cleaned[stripped] = qty
+    return cleaned
+
+
+class PresetBase(BaseModel):
+    """Shared fields for preset creation and calculation."""
+
+    name: str = Field(min_length=2, max_length=120)
+    category: PresetCategory
+    unit: PresetUnit
+    base_consumption_json: MaterialConsumptionMap = Field(min_length=1)
+    waste_percentage: NonNegativeFloat = Field(le=100)
+
+    @field_validator("base_consumption_json")
+    @classmethod
+    def validate_materials(cls, value: MaterialConsumptionMap) -> MaterialConsumptionMap:
+        """Validate all material keys in the recipe."""
+        return _validate_material_map(value)
+
+
+class PresetCreateRequest(PresetBase):
+    """Payload to create or clone a user-owned preset."""
+
+
+class PresetUpdateRequest(BaseModel):
+    """Partial payload to update a user-owned preset."""
+
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    category: PresetCategory | None = None
+    unit: PresetUnit | None = None
+    base_consumption_json: MaterialConsumptionMap | None = Field(default=None, min_length=1)
+    waste_percentage: NonNegativeFloat | None = Field(default=None, le=100)
+
+    @field_validator("base_consumption_json")
+    @classmethod
+    def validate_materials(
+        cls, value: MaterialConsumptionMap | None
+    ) -> MaterialConsumptionMap | None:
+        """Validate material keys when provided in a patch request."""
+        if value is None:
+            return None
+        return _validate_material_map(value)
+
+
+class PresetResponse(PresetBase):
+    """Preset representation returned by the API."""
+
+    id: UUID
+    user_id: UUID | None = None
+    is_default: bool
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class CalculatedMaterialBreakdown(BaseModel):
+    """Net and waste-adjusted material quantities."""
+
+    net_quantity: NonNegativeFloat
+    gross_quantity: NonNegativeFloat
+
+
+class SteelBarRequirement(BaseModel):
+    """Linear steel requirement converted to commercial 12 m bars."""
+
+    total_ml: NonNegativeFloat
+    commercial_bars_12m: int = Field(ge=0)
+    bar_length_m: int = 12
+
+
+class MaterialCalculationResult(BaseModel):
+    """Full material consumption breakdown for a preset and target quantity."""
+
+    preset_name: str
+    unit: PresetUnit
+    quantity: float = Field(gt=0)
+    waste_percentage: NonNegativeFloat
+    materials: dict[str, CalculatedMaterialBreakdown]
+    steel_bars_12m: dict[str, SteelBarRequirement]
