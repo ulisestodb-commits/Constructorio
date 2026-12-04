@@ -1,4 +1,4 @@
-"""Pydantic schemas for projects and milestones."""
+"""Pydantic schemas for projects, milestones, schedule projections, and project presets."""
 
 from datetime import date, datetime
 from typing import Literal
@@ -6,18 +6,40 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-ValidationType = Literal["ai_visual", "manual_checklist"]
+from app.features.projects.default_milestones import ValidationType
+from app.features.projects.schedule_calculator import (
+    MilestoneScheduleProjection,
+    ProjectScheduleSummary,
+    ScheduleStatus,
+)
+
+ProjectStatus = Literal["active", "paused", "completed", "archived"]
+MilestoneStatus = Literal["pending", "in_progress", "completed"]
+ProjectRole = Literal["architect", "builder", "client"]
 
 
-class ProjectsModuleStatus(BaseModel):
-    """Module health response for projects vertical slice."""
+class ProjectCreateRequest(BaseModel):
+    """Payload to create a new construction project."""
 
-    module: str
-    user_id: str
+    name: str = Field(min_length=2, max_length=150)
+    total_m2: float = Field(gt=0)
+    start_date: date
+    target_days: int = Field(gt=0, le=3650)
+    auto_populate_milestones: bool = True
 
 
-class ProjectSummary(BaseModel):
-    """Minimal project representation for scaffolding."""
+class ProjectUpdateRequest(BaseModel):
+    """Partial payload to update a project's base metadata."""
+
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    total_m2: float | None = Field(default=None, gt=0)
+    start_date: date | None = None
+    target_days: int | None = Field(default=None, gt=0, le=3650)
+    status: ProjectStatus | None = None
+
+
+class ProjectResponse(BaseModel):
+    """Base project representation returned in list and update endpoints."""
 
     id: UUID
     user_id: UUID
@@ -25,11 +47,13 @@ class ProjectSummary(BaseModel):
     total_m2: float = Field(gt=0)
     start_date: date
     target_days: int = Field(gt=0)
-    status: str
+    status: ProjectStatus
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
-class MilestoneSummary(BaseModel):
-    """Minimal milestone representation for scaffolding."""
+class MilestoneRecord(BaseModel):
+    """Persisted milestone record from the database."""
 
     id: UUID
     project_id: UUID
@@ -38,5 +62,126 @@ class MilestoneSummary(BaseModel):
     target_day: int = Field(gt=0)
     depends_on_milestone_id: UUID | None = None
     validation_type: ValidationType
-    status: str
+    status: MilestoneStatus
     completed_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class MilestoneCreateRequest(BaseModel):
+    """Payload to add a custom milestone to a project."""
+
+    name: str = Field(min_length=2, max_length=150)
+    target_day: int = Field(gt=0, le=3650)
+    depends_on_milestone_id: UUID | None = None
+    validation_type: ValidationType = "manual_checklist"
+
+
+class MilestoneUpdateRequest(BaseModel):
+    """Partial payload to update a project milestone."""
+
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    target_day: int | None = Field(default=None, gt=0, le=3650)
+    depends_on_milestone_id: UUID | None = None
+    validation_type: ValidationType | None = None
+    status: MilestoneStatus | None = None
+
+
+class EnrichedMilestoneResponse(MilestoneRecord):
+    """Milestone enriched with planned date, cascaded projection, and delay metrics."""
+
+    planned_date: date
+    projected_date: date
+    delay_days: int = Field(ge=0)
+    inherited_delay_days: int = Field(ge=0)
+    effective_delay_days: int = Field(ge=0)
+
+    @classmethod
+    def from_projection(
+        cls, record: MilestoneRecord, projection: MilestoneScheduleProjection
+    ) -> "EnrichedMilestoneResponse":
+        """Combine a milestone record with its computed schedule projection."""
+        return cls(
+            **record.model_dump(),
+            planned_date=projection.planned_date,
+            projected_date=projection.projected_date,
+            delay_days=projection.delay_days,
+            inherited_delay_days=projection.inherited_delay_days,
+            effective_delay_days=projection.effective_delay_days,
+        )
+
+
+class ProjectPresetCreateRequest(BaseModel):
+    """Payload to assign a construction preset to a project."""
+
+    preset_id: UUID
+    estimated_quantity: float = Field(gt=0)
+    custom_waste_percentage: float | None = Field(default=None, ge=0, le=100)
+
+
+class ProjectPresetUpdateRequest(BaseModel):
+    """Partial payload to update a project preset assignment."""
+
+    estimated_quantity: float | None = Field(default=None, gt=0)
+    custom_waste_percentage: float | None = Field(default=None, ge=0, le=100)
+
+
+class ProjectPresetResponse(BaseModel):
+    """Project-preset link returned by the API."""
+
+    id: UUID
+    project_id: UUID
+    preset_id: UUID
+    estimated_quantity: float = Field(gt=0)
+    custom_waste_percentage: float | None = Field(default=None, ge=0, le=100)
+    effective_waste_percentage: float | None = Field(default=None, ge=0, le=100)
+    preset_name: str | None = None
+    preset_unit: str | None = None
+    created_at: datetime | None = None
+
+
+class ProjectScheduleSummaryResponse(BaseModel):
+    """Global schedule health and end-date projection for a project."""
+
+    planned_end_date: date
+    projected_end_date: date
+    overall_delay_days: int = Field(ge=0)
+    schedule_status: ScheduleStatus
+
+    @classmethod
+    def from_summary(cls, summary: ProjectScheduleSummary) -> "ProjectScheduleSummaryResponse":
+        """Build response schema from a pure ProjectScheduleSummary."""
+        return cls(
+            planned_end_date=summary.planned_end_date,
+            projected_end_date=summary.projected_end_date,
+            overall_delay_days=summary.overall_delay_days,
+            schedule_status=summary.schedule_status,
+        )
+
+
+class ProjectDetailResponse(ProjectResponse):
+    """Detailed project view with enriched milestones, presets, and schedule summary."""
+
+    milestones: list[EnrichedMilestoneResponse]
+    project_presets: list[ProjectPresetResponse]
+    schedule_summary: ProjectScheduleSummaryResponse
+
+    @classmethod
+    def assemble(
+        cls,
+        project: ProjectResponse,
+        milestones: list[MilestoneRecord],
+        presets: list[ProjectPresetResponse],
+        summary: ProjectScheduleSummary,
+    ) -> "ProjectDetailResponse":
+        """Assemble full ProjectDetailResponse from raw records and schedule summary."""
+        enriched = [
+            EnrichedMilestoneResponse.from_projection(m, summary.milestone_projections[m.id])
+            for m in milestones
+        ]
+        return cls(
+            **project.model_dump(),
+            milestones=enriched,
+            project_presets=presets,
+            schedule_summary=ProjectScheduleSummaryResponse.from_summary(summary),
+        )
