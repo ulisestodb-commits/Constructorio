@@ -36,28 +36,27 @@ async function parseErrorMessage(response: Response): Promise<string> {
   return `Error HTTP ${response.status}`;
 }
 
-export async function apiRequest<T>(
-  path: string,
-  options: RequestInit = {}
-): Promise<T> {
+async function authorizedFetch(path: string, options: RequestInit = {}): Promise<Response> {
   const token = await getAccessToken();
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${token}`);
-  if (options.body && !headers.has("Content-Type")) {
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...options,
-    headers,
-  });
-
+  const response = await fetch(`${getApiBaseUrl()}${path}`, { ...options, headers });
   if (!response.ok) {
-    const detail = await parseErrorMessage(response);
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, await parseErrorMessage(response));
   }
-  if (response.status === 204) {
-    return undefined as T;
-  }
+  return response;
+}
+
+export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await authorizedFetch(path, options);
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+export async function apiFetchBlob(path: string): Promise<Blob> {
+  const response = await authorizedFetch(path, { method: "GET" });
+  return response.blob();
 }

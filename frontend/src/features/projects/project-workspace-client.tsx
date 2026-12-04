@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Camera, CalendarDays, Layers } from "lucide-react";
 import { useRequireAuth } from "@/features/auth/use-require-auth";
+import { AuditsTab } from "@/features/audits/audits-tab";
 import { listPresets } from "@/features/presets/presets-api";
 import { PresetsTab } from "@/features/presets/presets-tab";
 import { getProjectDetail } from "@/features/projects/projects-api";
@@ -64,7 +65,7 @@ function WorkspaceTabBody({
         onRefresh={onRefresh} onPresetCreated={onPresetCreated} />
     );
   }
-  return <AuditsPlaceholder />;
+  return <AuditsTab projectId={project.id} />;
 }
 
 function WorkspaceHeader({ project }: { project: ProjectDetail }) {
@@ -103,16 +104,6 @@ function WorkspaceTabBar({ active, onSelect }: { active: WorkspaceTab; onSelect:
           <Icon className="h-4 w-4" /> {label}
         </button>
       ))}
-    </div>
-  );
-}
-
-function AuditsPlaceholder() {
-  return (
-    <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center">
-      <Camera className="mx-auto mb-3 h-8 w-8 text-[#218C90]" />
-      <h2 className="text-base font-semibold text-[#16273E]">Auditoría Visual con IA</h2>
-      <p className="mt-1 text-sm text-slate-500">Próximamente en Paso 5B</p>
     </div>
   );
 }

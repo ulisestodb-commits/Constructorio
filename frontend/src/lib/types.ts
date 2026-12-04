@@ -116,3 +116,36 @@ export interface PresetCreatePayload {
   base_consumption_json: Record<string, number>;
   waste_percentage: number;
 }
+
+export type AuditStatus = "processing" | "completed" | "failed";
+
+export interface CalculatedMaterialBreakdown {
+  net_quantity: number;
+  gross_quantity: number;
+}
+
+export interface SteelBarRequirement {
+  total_ml: number;
+  commercial_bars_12m: number;
+  bar_length_m: number;
+}
+
+export interface AuditMaterialsSummary {
+  progress_delta_percentage: number;
+  totals: Record<string, CalculatedMaterialBreakdown>;
+  steel_bars_12m: Record<string, SteelBarRequirement>;
+}
+
+export interface AuditItem {
+  id: string;
+  project_id: string;
+  user_id: string;
+  image_url: string;
+  previous_audit_id: string | null;
+  progress_percentage: number | null;
+  ai_observations: string | null;
+  calculated_materials_json: AuditMaterialsSummary;
+  status: AuditStatus;
+  created_at: string;
+  updated_at: string | null;
+}

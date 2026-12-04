@@ -1,0 +1,59 @@
+import { ApiError, apiFetchBlob, apiRequest } from "@/lib/api";
+import { getSupabaseClient } from "@/lib/supabase";
+import type { AuditItem } from "@/lib/types";
+
+const AUDIT_PHOTOS_BUCKET = "audit-photos";
+
+const UPLOAD_ERROR_MESSAGES: Record<number, string> = {
+  400: "Archivo inválido. Subí una imagen JPEG, PNG o WebP válida.",
+  413: "La imagen supera el límite máximo de 5 MB.",
+  429: "Se alcanzó el límite mensual de auditorías para esta obra.",
+  502: "El motor de IA no pudo analizar la imagen. Intentá nuevamente.",
+};
+
+export function listAudits(projectId: string): Promise<AuditItem[]> {
+  return apiRequest<AuditItem[]>(`/api/v1/projects/${projectId}/audits`);
+}
+
+export async function uploadAudit(projectId: string, file: File): Promise<AuditItem> {
+  const formData = new FormData();
+  formData.append("file", file);
+  try {
+    return await apiRequest<AuditItem>(`/api/v1/projects/${projectId}/audits`, {
+      method: "POST",
+      body: formData,
+    });
+  } catch (err) {
+    if (err instanceof ApiError && UPLOAD_ERROR_MESSAGES[err.status]) {
+      throw new ApiError(err.status, UPLOAD_ERROR_MESSAGES[err.status]);
+    }
+    throw err;
+  }
+}
+
+export async function downloadAuditPdf(
+  projectId: string,
+  auditId: string,
+  fileName: string
+): Promise<void> {
+  const blob = await apiFetchBlob(`/api/v1/projects/${projectId}/audits/${auditId}/report.pdf`);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function getSignedAuditPhotoUrl(storagePath: string): Promise<string | null> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.storage
+    .from(AUDIT_PHOTOS_BUCKET)
+    .createSignedUrl(storagePath, 3600);
+  if (error || !data?.signedUrl) {
+    return null;
+  }
+  return data.signedUrl;
+}
