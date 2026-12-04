@@ -1,4 +1,4 @@
-"""Pydantic schemas for site audits, AI comparisons, and material usage."""
+"""Pydantic schemas for site audits, material justification, and PDF exports."""
 
 from datetime import datetime
 from typing import Literal
@@ -6,27 +6,52 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.features.presets.schemas import (
+    CalculatedMaterialBreakdown,
+    MaterialCalculationResult,
+    PresetBase,
+    SteelBarRequirement,
+)
+
 AuditStatus = Literal["processing", "completed", "failed"]
 
 
-class AuditsModuleStatus(BaseModel):
-    """Module health response for audits vertical slice."""
+class AuditMaterialsSummary(BaseModel):
+    """Justified theoretical materials calculated from progress delta."""
 
-    module: str
-    user_id: str
-
-
-class CalculatedMaterialItem(BaseModel):
-    """Calculated material volume including waste factor."""
-
-    material_name: str
-    unit: str
-    net_quantity: float = Field(ge=0)
-    gross_quantity: float = Field(ge=0)
+    progress_delta_percentage: float = Field(default=0.0, ge=0, le=100)
+    by_preset: list[MaterialCalculationResult] = Field(default_factory=list)
+    totals: dict[str, CalculatedMaterialBreakdown] = Field(default_factory=dict)
+    steel_bars_12m: dict[str, SteelBarRequirement] = Field(default_factory=dict)
 
 
-class AuditSummary(BaseModel):
-    """Minimal audit representation for scaffolding."""
+class ProjectPresetRecipe(BaseModel):
+    """Project preset assignment joined with its base recipe definition."""
+
+    id: UUID
+    project_id: UUID
+    preset_id: UUID
+    estimated_quantity: float = Field(gt=0)
+    custom_waste_percentage: float | None = Field(default=None, ge=0, le=100)
+    preset: PresetBase
+
+
+class AuditCreateRecord(BaseModel):
+    """Validated audit payload persisted to the database."""
+
+    id: UUID
+    project_id: UUID
+    user_id: UUID
+    image_url: str
+    previous_audit_id: UUID | None = None
+    progress_percentage: float = Field(ge=0, le=100)
+    ai_observations: str
+    calculated_materials_json: AuditMaterialsSummary
+    status: AuditStatus = "completed"
+
+
+class AuditResponse(BaseModel):
+    """Audit representation returned by API endpoints."""
 
     id: UUID
     project_id: UUID
@@ -35,6 +60,7 @@ class AuditSummary(BaseModel):
     previous_audit_id: UUID | None = None
     progress_percentage: float | None = Field(default=None, ge=0, le=100)
     ai_observations: str | None = None
-    calculated_materials_json: list[CalculatedMaterialItem] = Field(default_factory=list)
+    calculated_materials_json: AuditMaterialsSummary = Field(default_factory=AuditMaterialsSummary)
     status: AuditStatus
     created_at: datetime
+    updated_at: datetime | None = None

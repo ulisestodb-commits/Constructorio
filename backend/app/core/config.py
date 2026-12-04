@@ -25,7 +25,10 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ""
 
     gemini_api_key: str = ""
-    max_upload_size_mb: int = 10
+    gemini_model: str = "gemini-2.5-flash"
+    audit_photos_bucket: str = "audit-photos"
+    max_upload_size_mb: int = 5
+    max_monthly_audits_per_project: int = 20
     rate_limit_per_minute: int = 20
 
 
