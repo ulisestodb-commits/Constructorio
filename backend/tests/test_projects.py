@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 
 from app.core.security import get_jwk_client
 from app.features.presets.schemas import PresetResponse
+from app.features.projects.materials_projection import build_preset_calculation
+from app.features.projects.repository import DuplicateProjectPresetError
 from app.features.projects.router import get_projects_service
 from app.features.projects.schedule_calculator import (
     calculate_project_schedule,
@@ -62,11 +64,13 @@ class InMemoryProjectsRepository:
         member_project_ids = {pid for (pid, uid) in self.members if uid == user_id}
         return [p for pid, p in self.projects.items() if pid in member_project_ids]
 
-    def get_project(self, project_id: UUID) -> ProjectResponse | None:
-        return self.projects.get(project_id)
-
-    def get_member_role(self, project_id: UUID, user_id: str) -> ProjectRole | None:
-        return self.members.get((project_id, user_id))
+    def get_project_with_role(
+        self, project_id: UUID, user_id: str
+    ) -> tuple[ProjectResponse, ProjectRole | None] | None:
+        project = self.projects.get(project_id)
+        if project is None:
+            return None
+        return project, self.members.get((project_id, user_id))
 
     def create_project(self, user_id: str, payload: ProjectCreateRequest) -> ProjectResponse:
         now = datetime.now(tz=UTC)
@@ -107,6 +111,7 @@ class InMemoryProjectsRepository:
             target_day=payload.target_day,
             depends_on_milestone_id=payload.depends_on_milestone_id,
             validation_type=payload.validation_type,
+            phase=payload.phase,
             status="pending",
             created_at=now,
             updated_at=now,
@@ -129,8 +134,12 @@ class InMemoryProjectsRepository:
         self.milestones[milestone_id] = updated
         return updated
 
-    def delete_milestone(self, milestone_id: UUID) -> None:
+    def delete_milestone(self, project_id: UUID, milestone_id: UUID) -> bool:
+        target = self.milestones.get(milestone_id)
+        if target is None or target.project_id != project_id:
+            return False
         self.milestones.pop(milestone_id, None)
+        return True
 
     def get_preset(self, preset_id: UUID) -> PresetResponse | None:
         return self.presets.get(preset_id)
@@ -141,6 +150,11 @@ class InMemoryProjectsRepository:
     def create_project_preset(
         self, project_id: UUID, payload: ProjectPresetCreateRequest, preset: PresetResponse
     ) -> ProjectPresetResponse:
+        if any(
+            pp.project_id == project_id and pp.preset_id == payload.preset_id
+            for pp in self.project_presets.values()
+        ):
+            raise DuplicateProjectPresetError("Preset already assigned to this project.")
         effective = (
             payload.custom_waste_percentage
             if payload.custom_waste_percentage is not None
@@ -154,16 +168,22 @@ class InMemoryProjectsRepository:
             custom_waste_percentage=payload.custom_waste_percentage,
             effective_waste_percentage=effective,
             preset_name=preset.name,
+            preset_category=preset.category,
             preset_unit=preset.unit,
+            calculated_materials=build_preset_calculation(
+                preset, payload.estimated_quantity, payload.custom_waste_percentage
+            ),
             created_at=datetime.now(tz=UTC),
         )
         self.project_presets[created.id] = created
         return created
 
     def update_project_preset(
-        self, item_id: UUID, payload: ProjectPresetUpdateRequest
-    ) -> ProjectPresetResponse:
-        existing = self.project_presets[item_id]
+        self, project_id: UUID, item_id: UUID, payload: ProjectPresetUpdateRequest
+    ) -> ProjectPresetResponse | None:
+        existing = self.project_presets.get(item_id)
+        if existing is None or existing.project_id != project_id:
+            return None
         updates = payload.model_dump(exclude_unset=True)
         updated = existing.model_copy(update=updates)
         preset = self.presets[updated.preset_id]
@@ -172,12 +192,24 @@ class InMemoryProjectsRepository:
             if updated.custom_waste_percentage is not None
             else preset.waste_percentage
         )
-        updated = updated.model_copy(update={"effective_waste_percentage": effective})
+        calc = build_preset_calculation(
+            preset, updated.estimated_quantity, updated.custom_waste_percentage
+        )
+        updated = updated.model_copy(
+            update={"effective_waste_percentage": effective, "calculated_materials": calc}
+        )
         self.project_presets[item_id] = updated
         return updated
 
-    def delete_project_preset(self, item_id: UUID) -> None:
+    def delete_project_preset(self, project_id: UUID, item_id: UUID) -> bool:
+        existing = self.project_presets.get(item_id)
+        if existing is None or existing.project_id != project_id:
+            return False
         self.project_presets.pop(item_id, None)
+        return True
+
+    def get_latest_audit_progress(self, project_id: UUID) -> float | None:
+        return None
 
 
 def _make_jwt(
@@ -239,7 +271,7 @@ def repo_and_client(
 def test_create_project_populates_scaled_default_milestones(
     repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
 ) -> None:
-    """Creating a project scales the 6 standard milestones to target_days (180 & 100)."""
+    """Creating a project scales the 10 turnkey milestones to target_days (180 & 100)."""
     _, client = repo_and_client
     headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
 
@@ -255,14 +287,27 @@ def test_create_project_populates_scaled_default_milestones(
     )
     assert resp_180.status_code == 201
     milestones_180 = resp_180.json()["milestones"]
-    assert len(milestones_180) == 6
-    assert [m["target_day"] for m in milestones_180] == [27, 72, 104, 126, 153, 180]
-    assert milestones_180[0]["name"] == "Replanteo y Fundaciones"
+    assert len(milestones_180) == 10
+    assert [m["target_day"] for m in milestones_180] == [
+        22, 47, 68, 86, 97, 108, 126, 148, 166, 180,
+    ]
+    assert [m["name"] for m in milestones_180] == [
+        "Replanteo y cimientos",
+        "Estructura",
+        "Mampostería",
+        "Cubierta y techos",
+        "Instalaciones y contrapisos",
+        "Revoques y carpetas",
+        "Aberturas y carpintería",
+        "Pisos y revestimientos",
+        "Terminación de instalaciones",
+        "Pintura y entrega final",
+    ]
     assert milestones_180[0]["depends_on_milestone_id"] is None
-    assert milestones_180[1]["depends_on_milestone_id"] == milestones_180[0]["id"]
-    assert milestones_180[3]["depends_on_milestone_id"] == milestones_180[1]["id"]
-    assert milestones_180[4]["depends_on_milestone_id"] == milestones_180[2]["id"]
-    assert milestones_180[5]["depends_on_milestone_id"] == milestones_180[4]["id"]
+    assert [m["phase"] for m in milestones_180[:6]] == ["obra_gris"] * 6
+    assert [m["phase"] for m in milestones_180[6:]] == ["terminaciones"] * 4
+    for idx in range(1, 10):
+        assert milestones_180[idx]["depends_on_milestone_id"] == milestones_180[idx - 1]["id"]
 
     resp_100 = client.post(
         "/api/v1/projects",
@@ -275,7 +320,9 @@ def test_create_project_populates_scaled_default_milestones(
         },
     )
     assert resp_100.status_code == 201
-    assert [m["target_day"] for m in resp_100.json()["milestones"]] == [15, 40, 58, 70, 85, 100]
+    assert [m["target_day"] for m in resp_100.json()["milestones"]] == [
+        12, 26, 38, 48, 54, 60, 70, 82, 92, 100,
+    ]
 
     resp_empty = client.post(
         "/api/v1/projects",
@@ -295,7 +342,7 @@ def test_create_project_populates_scaled_default_milestones(
 def test_cascading_delay_propagates_to_dependents_and_end_date(
     repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
 ) -> None:
-    """A 10-day delay on Milestone 1 shifts Milestones 2, 3, 5, and projected_end_date by 10d."""
+    """A 10-day delay on Milestone 1 shifts dependent milestones and projected_end_date by 10d."""
     _, client = repo_and_client
     headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
     created = client.post(
@@ -309,21 +356,22 @@ def test_cascading_delay_propagates_to_dependents_and_end_date(
         },
     ).json()
     project_id = created["id"]
-    # Reference date = 2026-01-26: Milestone 1 planned_date is 2026-01-16 -> 10 days overdue
+    # Reference date = 2026-01-23: Milestone 1 planned_date is 2026-01-13 -> 10 days overdue
     detail_resp = client.get(
-        f"/api/v1/projects/{project_id}?reference_date=2026-01-26",
+        f"/api/v1/projects/{project_id}?reference_date=2026-01-23",
         headers=headers,
     )
     assert detail_resp.status_code == 200
     detail = detail_resp.json()
     by_name = {m["name"]: m for m in detail["milestones"]}
 
-    assert by_name["Replanteo y Fundaciones"]["delay_days"] == 10
-    assert by_name["Replanteo y Fundaciones"]["projected_date"] == "2026-01-26"
-    assert by_name["Estructura y Mampostería Portante"]["inherited_delay_days"] == 10
-    assert by_name["Estructura y Mampostería Portante"]["projected_date"] == "2026-02-20"
-    assert by_name["Cubierta y Techos"]["projected_date"] == "2026-03-10"
-    assert by_name["Revoques, Contrapisos y Carpetas"]["projected_date"] == "2026-04-06"
+    assert by_name["Replanteo y cimientos"]["delay_days"] == 10
+    assert by_name["Replanteo y cimientos"]["projected_date"] == "2026-01-23"
+    assert by_name["Estructura"]["inherited_delay_days"] == 10
+    assert by_name["Estructura"]["projected_date"] == "2026-02-06"
+    assert by_name["Cubierta y techos"]["projected_date"] == "2026-02-28"
+    assert by_name["Revoques y carpetas"]["projected_date"] == "2026-03-12"
+    assert by_name["Pintura y entrega final"]["projected_date"] == "2026-04-21"
     assert detail["schedule_summary"]["overall_delay_days"] == 10
     assert detail["schedule_summary"]["projected_end_date"] == "2026-04-21"
     assert detail["schedule_summary"]["schedule_status"] == "delayed"
@@ -500,6 +548,8 @@ def test_rbac_milestone_completion_and_project_presets_crud(
     )
     assert done_resp.status_code == 200
     assert done_resp.json()["completed_at"] is not None
+    detail_after_done = client.get(f"/api/v1/projects/{pid}", headers=arch_headers).json()
+    assert detail_after_done["global_progress_percentage"] == 12.0
 
     bad_preset = client.post(
         f"/api/v1/projects/{pid}/presets",
@@ -516,6 +566,18 @@ def test_rbac_milestone_completion_and_project_presets_crud(
     assert link_resp.status_code == 201
     link_id = link_resp.json()["id"]
     assert link_resp.json()["effective_waste_percentage"] == 5.0
+    assert link_resp.json()["preset_category"] == "masonry"
+    # 80 * 15 = 1200 -> * 1.05 = 1260 bricks
+    assert (
+        link_resp.json()["calculated_materials"]["materials"]["ladrillo_hueco_18_u"]["gross_quantity"]
+        == 1260.0
+    )
+
+    detail_with_proj = client.get(f"/api/v1/projects/{pid}", headers=arch_headers).json()
+    assert (
+        detail_with_proj["projected_materials"]["totals"]["ladrillo_hueco_18_u"]["gross_quantity"]
+        == 1260.0
+    )
 
     dup_resp = client.post(
         f"/api/v1/projects/{pid}/presets",
@@ -536,3 +598,44 @@ def test_rbac_milestone_completion_and_project_presets_crud(
         f"/api/v1/projects/{pid}/presets/{link_id}", headers=arch_headers
     )
     assert del_link.status_code == 204
+
+
+def test_update_project_start_date_and_milestone_phase(
+    repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
+) -> None:
+    """Editing project start_date shifts milestone dates; custom milestones accept phase."""
+    _, client = repo_and_client
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    created = client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={
+            "name": "Casa 60m2",
+            "total_m2": 60.0,
+            "start_date": "2026-03-01",
+            "target_days": 100,
+        },
+    ).json()
+    pid = created["id"]
+    assert created["milestones"][0]["planned_date"] == "2026-03-13"
+
+    patch_resp = client.patch(
+        f"/api/v1/projects/{pid}",
+        headers=headers,
+        json={"start_date": "2026-04-01"},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["start_date"] == "2026-04-01"
+
+    detail = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-04-01", headers=headers
+    ).json()
+    assert detail["milestones"][0]["planned_date"] == "2026-04-13"
+
+    custom = client.post(
+        f"/api/v1/projects/{pid}/milestones",
+        headers=headers,
+        json={"name": "Placares de melamina", "target_day": 88, "phase": "terminaciones"},
+    )
+    assert custom.status_code == 201
+    assert custom.json()["phase"] == "terminaciones"

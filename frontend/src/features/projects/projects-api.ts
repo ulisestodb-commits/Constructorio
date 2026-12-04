@@ -9,6 +9,7 @@ import type {
   ProjectPresetItem,
   ProjectPresetUpdatePayload,
   ProjectSummary,
+  ProjectUpdatePayload,
 } from "@/lib/types";
 
 export function listProjects(): Promise<ProjectSummary[]> {
@@ -24,6 +25,16 @@ export function createProject(payload: ProjectCreatePayload): Promise<ProjectDet
 
 export function getProjectDetail(projectId: string): Promise<ProjectDetail> {
   return apiRequest<ProjectDetail>(`/api/v1/projects/${projectId}`);
+}
+
+export function updateProject(
+  projectId: string,
+  payload: ProjectUpdatePayload
+): Promise<ProjectSummary> {
+  return apiRequest<ProjectSummary>(`/api/v1/projects/${projectId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function createMilestone(

@@ -1,4 +1,5 @@
 -- Idempotent seed of default Argentine traditional wet-construction presets
+-- Standard Argentine Portland cement bag = 25 kg (cemento_bolsas_25kg).
 -- All steel quantities are broken down by diameter in linear meters (acero_*_ml)
 -- including ~10% overlap/anchorage on longitudinal bars and stirrups perimeter + hooks.
 
@@ -23,7 +24,7 @@ VALUES
         'foundations',
         'ml',
         '{
-            "cemento_bolsas_50kg": 1.05,
+            "cemento_bolsas_25kg": 2.10,
             "arena_m3": 0.105,
             "piedra_partida_m3": 0.105,
             "acero_10mm_ml": 4.4,
@@ -39,7 +40,7 @@ VALUES
         'foundations',
         'm2',
         '{
-            "cemento_bolsas_50kg": 0.98,
+            "cemento_bolsas_25kg": 1.96,
             "arena_m3": 0.098,
             "piedra_partida_m3": 0.098,
             "acero_10mm_ml": 2.2,
@@ -56,7 +57,7 @@ VALUES
         'foundations',
         'm3',
         '{
-            "cemento_bolsas_50kg": 7.0,
+            "cemento_bolsas_25kg": 14.0,
             "arena_m3": 0.70,
             "piedra_partida_m3": 0.70,
             "acero_12mm_ml": 38.5,
@@ -75,7 +76,7 @@ VALUES
         'structure',
         'ml',
         '{
-            "cemento_bolsas_50kg": 0.28,
+            "cemento_bolsas_25kg": 0.56,
             "arena_m3": 0.028,
             "piedra_partida_m3": 0.028,
             "acero_10mm_ml": 4.4,
@@ -91,7 +92,7 @@ VALUES
         'structure',
         'ml',
         '{
-            "cemento_bolsas_50kg": 0.28,
+            "cemento_bolsas_25kg": 0.56,
             "arena_m3": 0.028,
             "piedra_partida_m3": 0.028,
             "acero_12mm_ml": 4.4,
@@ -107,7 +108,7 @@ VALUES
         'structure',
         'ml',
         '{
-            "cemento_bolsas_50kg": 0.28,
+            "cemento_bolsas_25kg": 0.56,
             "arena_m3": 0.028,
             "piedra_partida_m3": 0.028,
             "acero_10mm_ml": 4.4,
@@ -126,7 +127,7 @@ VALUES
         'm2',
         '{
             "ladrillo_hueco_18_u": 15.0,
-            "cemento_bolsas_50kg": 0.11,
+            "cemento_bolsas_25kg": 0.22,
             "cal_hidraulica_bolsas_25kg": 0.22,
             "arena_m3": 0.025
         }'::jsonb,
@@ -140,7 +141,7 @@ VALUES
         'm2',
         '{
             "ladrillo_hueco_12_u": 15.0,
-            "cemento_bolsas_50kg": 0.08,
+            "cemento_bolsas_25kg": 0.16,
             "cal_hidraulica_bolsas_25kg": 0.16,
             "arena_m3": 0.018
         }'::jsonb,
@@ -154,7 +155,7 @@ VALUES
         'm2',
         '{
             "ladrillo_comun_u": 60.0,
-            "cemento_bolsas_50kg": 0.14,
+            "cemento_bolsas_25kg": 0.28,
             "cal_hidraulica_bolsas_25kg": 0.36,
             "arena_m3": 0.038
         }'::jsonb,
@@ -169,7 +170,7 @@ VALUES
         '{
             "ladrillo_hueco_12_u": 30.0,
             "placa_eps_30mm_m2": 1.0,
-            "cemento_bolsas_50kg": 0.16,
+            "cemento_bolsas_25kg": 0.32,
             "cal_hidraulica_bolsas_25kg": 0.32,
             "arena_m3": 0.036,
             "acero_6mm_ml": 1.5
@@ -187,7 +188,7 @@ VALUES
         '{
             "vigueta_pretensada_ml": 2.0,
             "bloque_telgopor_u": 2.0,
-            "cemento_bolsas_50kg": 0.42,
+            "cemento_bolsas_25kg": 0.84,
             "arena_m3": 0.042,
             "piedra_partida_m3": 0.042,
             "acero_6mm_ml": 8.8,
@@ -202,7 +203,7 @@ VALUES
         'roofing',
         'm2',
         '{
-            "cemento_bolsas_50kg": 0.84,
+            "cemento_bolsas_25kg": 1.68,
             "arena_m3": 0.084,
             "piedra_partida_m3": 0.084,
             "acero_8mm_ml": 14.7,
@@ -234,7 +235,7 @@ VALUES
         'subfloors',
         'm2',
         '{
-            "cemento_bolsas_50kg": 0.08,
+            "cemento_bolsas_25kg": 0.16,
             "cal_hidraulica_bolsas_25kg": 0.36,
             "arena_m3": 0.055,
             "cascote_triturado_m3": 0.095
@@ -248,7 +249,7 @@ VALUES
         'subfloors',
         'm2',
         '{
-            "cemento_bolsas_50kg": 0.24,
+            "cemento_bolsas_25kg": 0.48,
             "arena_m3": 0.028,
             "hidrofugo_quimico_litros": 0.25
         }'::jsonb,
@@ -263,7 +264,7 @@ VALUES
         'plastering',
         'm2',
         '{
-            "cemento_bolsas_50kg": 0.16,
+            "cemento_bolsas_25kg": 0.32,
             "cal_hidraulica_bolsas_25kg": 0.28,
             "arena_m3": 0.032,
             "hidrofugo_quimico_litros": 0.15

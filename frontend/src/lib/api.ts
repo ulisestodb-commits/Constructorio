@@ -40,10 +40,18 @@ async function authorizedFetch(path: string, options: RequestInit = {}): Promise
   const token = await getAccessToken();
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${token}`);
-  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+  if (options.body instanceof FormData) {
+    headers.delete("Content-Type");
+  } else if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(`${getApiBaseUrl()}${path}`, { ...options, headers });
+
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}${path}`, { ...options, headers });
+  } catch {
+    throw new ApiError(0, "No se pudo conectar con el servidor API. Verificá que el backend esté activo y CORS configurado.");
+  }
   if (!response.ok) {
     throw new ApiError(response.status, await parseErrorMessage(response));
   }

@@ -1,5 +1,11 @@
 import { apiRequest } from "@/lib/api";
-import type { PresetCategory, PresetCreatePayload, PresetItem, PresetUnit } from "@/lib/types";
+import type {
+  PresetCategory,
+  PresetCreatePayload,
+  PresetItem,
+  PresetUnit,
+  PresetUpdatePayload,
+} from "@/lib/types";
 
 export const PRESET_CATEGORY_ORDER: PresetCategory[] = [
   "foundations",
@@ -20,8 +26,8 @@ export const PRESET_CATEGORY_LABELS: Record<PresetCategory, string> = {
 };
 
 export const PRESET_UNIT_LABELS: Record<PresetUnit, string> = {
-  m2: "m²",
-  m3: "m³",
+  m2: "m\u00B2",
+  m3: "m\u00B3",
   ml: "ml",
 };
 
@@ -33,6 +39,19 @@ export function createPreset(payload: PresetCreatePayload): Promise<PresetItem> 
   return apiRequest<PresetItem>("/api/v1/presets", {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export function updatePreset(presetId: string, payload: PresetUpdatePayload): Promise<PresetItem> {
+  return apiRequest<PresetItem>(`/api/v1/presets/${presetId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function restoreDefaultPresets(): Promise<PresetItem[]> {
+  return apiRequest<PresetItem[]>("/api/v1/presets/restore-defaults", {
+    method: "POST",
   });
 }
 

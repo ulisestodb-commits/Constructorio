@@ -2,28 +2,61 @@
 
 import logging
 import os
+from collections.abc import Mapping
 from typing import Protocol
 
 import httpx
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, create_model, field_validator
 
 logger = logging.getLogger(__name__)
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+PRESET_CATEGORY_KEYS = (
+    "foundations", "structure", "masonry", "roofing", "subfloors", "plastering",
+)
+CATEGORY_ALIASES: dict[str, str] = {
+    "fundaciones": "foundations", "estructura": "structure",
+    "mamposteria": "masonry", "mampostería": "masonry",
+    "cubierta": "roofing", "pisos_base": "subfloors",
+    "pisos base": "subfloors", "revoques": "plastering",
+}
 
 
 class VisionAnalysisError(RuntimeError):
     """Raised when Gemini Vision fails to analyze a site photograph."""
+
+def normalize_category_progress(raw: Mapping[str, float]) -> dict[str, float]:
+    """Normalize category progress keys to canonical preset categories within 0..100."""
+    normalized = {key: 0.0 for key in PRESET_CATEGORY_KEYS}
+    for raw_key, raw_val in raw.items():
+        cleaned = raw_key.strip().lower()
+        key = CATEGORY_ALIASES.get(cleaned, cleaned)
+        if key not in normalized:
+            raise ValueError(f"Unsupported category_progress key: {raw_key}")
+        value = float(raw_val)
+        if value < 0.0 or value > 100.0:
+            raise ValueError(f"Category progress for '{key}' must be between 0 and 100.")
+        normalized[key] = round(value, 2)
+    return normalized
 
 
 class VisionAnalysisResult(BaseModel):
     """Structured civil engineering progress assessment from Gemini Vision."""
 
     progress_percentage: float = Field(ge=0, le=100)
+    category_progress: dict[str, float] = Field(
+        default_factory=lambda: {key: 0.0 for key in PRESET_CATEGORY_KEYS}
+    )
     completed_tasks: list[str] = Field(default_factory=list)
     ai_observations: str = Field(min_length=1)
+
+    @field_validator("category_progress")
+    @classmethod
+    def validate_category_progress(cls, value: dict[str, float]) -> dict[str, float]:
+        """Validate and normalize category progress percentages."""
+        return normalize_category_progress(value)
 
     def format_summary(self) -> str:
         """Format observations and detected tasks into a Spanish technical summary."""
@@ -33,59 +66,79 @@ class VisionAnalysisResult(BaseModel):
         return f"{self.ai_observations}\n\nTareas detectadas:\n{tasks}"
 
 
+_GeminiCategoryProgress = create_model(
+    "_GeminiCategoryProgress",
+    **{key: (float, Field(ge=0, le=100)) for key in PRESET_CATEGORY_KEYS},
+)
+
+
+class _GeminiVisionResponse(BaseModel):
+    """Internal Gemini response schema mapped to VisionAnalysisResult."""
+    progress_percentage: float = Field(ge=0, le=100)
+    category_progress: _GeminiCategoryProgress  # type: ignore[valid-type]
+    completed_tasks: list[str] = Field(default_factory=list)
+    ai_observations: str = Field(min_length=1)
+
+    def to_result(self) -> VisionAnalysisResult:
+        return VisionAnalysisResult(
+            progress_percentage=self.progress_percentage,
+            category_progress=self.category_progress.model_dump(),  # type: ignore[attr-defined]
+            completed_tasks=self.completed_tasks, ai_observations=self.ai_observations,
+        )
+
+
 class VisionAnalyzer(Protocol):
     """Contract for construction site progress vision analyzers."""
 
     def analyze_construction_progress(
-        self,
-        current_image_bytes: bytes,
-        mime_type: str,
-        previous_image_bytes: bytes | None,
-        project_context: str,
-        previous_mime_type: str = "image/jpeg",
+        self, current_image_bytes: bytes, mime_type: str, previous_image_bytes: bytes | None,
+        project_context: str, previous_mime_type: str = "image/jpeg",
+        previous_category_progress: dict[str, float] | None = None,
     ) -> VisionAnalysisResult: ...
 
 
-def _build_engineering_prompt(has_previous_image: bool, project_context: str) -> str:
-    """Build the civil engineering prompt in Spanish for Day 0 or delta comparison."""
-    if not has_previous_image:
-        mode_instruction = (
-            "Esta fotografia corresponde al DIA 0 (estado inicial de la obra). "
-            "Evalua el estado de partida del terreno o construccion existente, "
-            "identifica si hay tareas preliminares ya ejecutadas (limpieza, replanteo, "
-            "excavaciones o fundaciones) y estima el porcentaje de avance fisico global inicial."
-        )
-    else:
-        mode_instruction = (
-            "Se adjuntan dos fotografias en orden cronologico: primero la auditoria ANTERIOR "
-            "y luego la auditoria ACTUAL. Compara ambos estados para identificar con rigor "
-            "que tareas constructivas se ejecutaron en el intervalo y actualiza el porcentaje "
-            "de avance fisico global acumulado de la obra."
-        )
+def _format_previous_progress(previous_category_progress: dict[str, float] | None) -> str:
+    """Format consolidated previous category progress as prompt context."""
+    if not previous_category_progress:
+        return ""
+    norm = normalize_category_progress(previous_category_progress)
+    summary = ", ".join(f"{k}={v:.1f}%" for k, v in norm.items())
     return (
-        "Actua como un Director de Obra e Ingeniero Civil senior especialista en "
-        "construccion tradicional argentina.\n"
-        f"Contexto de la obra: {project_context}\n"
-        f"{mode_instruction}\n"
-        "Responde exclusivamente segun el esquema JSON requerido, redactando "
-        "`completed_tasks` y `ai_observations` en español tecnico claro y conciso."
+        f"Estado previo consolidado por rubro: {summary}. "
+        "MEMORIA DE AVANCE: si una etapa previa quedo tapada por avance posterior "
+        "(ej. revoque cubriendo mamposteria/columnas, o muros cubriendo cimientos), "
+        "NO bajes su porcentaje; mantene al menos el valor previo y evalua lo nuevo."
     )
 
 
-def _build_contents(
-    current_bytes: bytes,
-    mime_type: str,
-    previous_bytes: bytes | None,
-    previous_mime: str,
-    project_context: str,
-) -> list[object]:
-    """Assemble multimodal image parts and prompt for Gemini."""
-    parts: list[object] = []
-    if previous_bytes is not None:
-        parts.append(types.Part.from_bytes(data=previous_bytes, mime_type=previous_mime))
-    parts.append(types.Part.from_bytes(data=current_bytes, mime_type=mime_type))
-    parts.append(_build_engineering_prompt(previous_bytes is not None, project_context))
-    return parts
+def _build_engineering_prompt(
+    has_previous_image: bool, project_context: str,
+    previous_category_progress: dict[str, float] | None = None,
+) -> str:
+    """Build the civil engineering prompt in Spanish for Day 0 or delta comparison."""
+    mode = (
+        "Fotografias cronologicas (ANTERIOR y ACTUAL). Informa el avance acumulado."
+        if has_previous_image
+        else "Fotografia del DIA 0. Evalua el estado inicial y el avance por rubro."
+    )
+    categories = (
+        "Rubros en `category_progress` (0.0 a 100.0): `foundations` (Fundaciones), "
+        "`structure` (Estructura), `masonry` (Mamposteria), `roofing` (Cubierta), "
+        "`subfloors` (Pisos base), `plastering` (Revoques). "
+        "Sin evidencia visual ni avance previo consolidado, el valor es 0.0."
+    )
+    tone = (
+        "Redacta `ai_observations` y `completed_tasks` como Director de Obra / Arquitecto "
+        "en Argentina: parte de obra tecnico, conciso y asertivo. PROHIBIDO usar frases "
+        "descriptivas o dudosas ('en la imagen se observa', 'parece haberse realizado', "
+        "'se evidencia', 'se ve'). Ej.: 'Mamposteria y encadenados ejecutados al 100%. "
+        "Revoque grueso interior y exterior completo. Cubierta pendiente.'"
+    )
+    parts = [
+        f"Obra: {project_context}", mode, _format_previous_progress(previous_category_progress),
+        categories, tone, "Responde exclusivamente segun el esquema JSON requerido.",
+    ]
+    return "\n".join(filter(None, parts))
 
 
 class GeminiVisionClient:
@@ -93,53 +146,54 @@ class GeminiVisionClient:
 
     def __init__(self, api_key: str, model: str | None = None) -> None:
         self._api_key = api_key.strip()
-        resolved_model = (model or os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)).strip()
-        self._model = resolved_model or DEFAULT_GEMINI_MODEL
+        resolved = (model or os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)).strip()
+        self._model = resolved or DEFAULT_GEMINI_MODEL
 
     def analyze_construction_progress(
-        self,
-        current_image_bytes: bytes,
-        mime_type: str,
-        previous_image_bytes: bytes | None,
-        project_context: str,
-        previous_mime_type: str = "image/jpeg",
+        self, current_image_bytes: bytes, mime_type: str, previous_image_bytes: bytes | None,
+        project_context: str, previous_mime_type: str = "image/jpeg",
+        previous_category_progress: dict[str, float] | None = None,
     ) -> VisionAnalysisResult:
-        """Analyze site progress from current photo and optional previous audit photo."""
+        """Analyze site progress from current photo and optional previous audit context."""
         if not self._api_key:
-            raise VisionAnalysisError("Gemini API key is not configured.")
+            raise VisionAnalysisError("Falta configurar GEMINI_API_KEY en el servidor.")
         if not current_image_bytes:
-            raise VisionAnalysisError("Current image payload is empty.")
-
-        contents = _build_contents(
-            current_image_bytes, mime_type, previous_image_bytes,
-            previous_mime_type, project_context,
+            raise VisionAnalysisError("La imagen enviada está vacía.")
+        prompt = _build_engineering_prompt(
+            previous_image_bytes is not None, project_context, previous_category_progress
         )
-        config = types.GenerateContentConfig(
+        parts: list[object] = (
+            [types.Part.from_bytes(data=previous_image_bytes, mime_type=previous_mime_type)]
+            if previous_image_bytes is not None else []
+        )
+        parts.extend([types.Part.from_bytes(data=current_image_bytes, mime_type=mime_type), prompt])
+        cfg = types.GenerateContentConfig(
             response_mime_type="application/json",
-            response_schema=VisionAnalysisResult,
-            temperature=0.2,
+            response_schema=_GeminiVisionResponse, temperature=0.2,
         )
-        return self._call_model(contents, config)
+        return self._call_model(parts, cfg)
 
     def _call_model(
         self, contents: list[object], config: types.GenerateContentConfig
     ) -> VisionAnalysisResult:
         try:
             client = genai.Client(api_key=self._api_key)
-            response = client.models.generate_content(
+            resp = client.models.generate_content(
                 model=self._model, contents=contents, config=config  # type: ignore[arg-type]
             )
-            if isinstance(response.parsed, VisionAnalysisResult):
-                return response.parsed
-            if not response.text:
-                raise VisionAnalysisError("Gemini Vision returned an empty response.")
-            return VisionAnalysisResult.model_validate_json(response.text)
+            if isinstance(resp.parsed, VisionAnalysisResult):
+                return resp.parsed
+            if isinstance(resp.parsed, _GeminiVisionResponse):
+                return resp.parsed.to_result()
+            if not resp.text:
+                raise VisionAnalysisError("El modelo de IA devolvió una respuesta vacía.")
+            return _GeminiVisionResponse.model_validate_json(resp.text).to_result()
         except APIError as exc:
             logger.error("Gemini Vision API error (%s): %s", exc.code, exc.message)
-            raise VisionAnalysisError("External AI vision service returned an error.") from exc
+            raise VisionAnalysisError("Error en Gemini Vision. Verificá API key o cuota.") from exc
         except (httpx.HTTPError, TimeoutError) as exc:
             logger.error("Network error calling Gemini Vision: %s", type(exc).__name__)
-            raise VisionAnalysisError("Network error while contacting AI vision service.") from exc
+            raise VisionAnalysisError("Error de red al conectar con Gemini Vision.") from exc
         except (ValidationError, ValueError) as exc:
             logger.error("Invalid structured payload from Gemini Vision: %s", type(exc).__name__)
-            raise VisionAnalysisError("AI vision response did not match expected schema.") from exc
+            raise VisionAnalysisError("Respuesta de Gemini Vision inválida.") from exc

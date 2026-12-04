@@ -6,7 +6,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.features.projects.default_milestones import ValidationType
+from app.features.presets.schemas import (
+    MaterialCalculationResult,
+    PresetCategory,
+    ProjectMaterialsSummary,
+)
+from app.features.projects.default_milestones import MilestonePhase, ValidationType
+from app.features.projects.materials_projection import (
+    calculate_global_progress,
+    summarize_project_materials,
+)
 from app.features.projects.schedule_calculator import (
     MilestoneScheduleProjection,
     ProjectScheduleSummary,
@@ -20,27 +29,22 @@ ProjectRole = Literal["architect", "builder", "client"]
 
 class ProjectCreateRequest(BaseModel):
     """Payload to create a new construction project."""
-
     name: str = Field(min_length=2, max_length=150)
     total_m2: float = Field(gt=0)
     start_date: date
     target_days: int = Field(gt=0, le=3650)
     auto_populate_milestones: bool = True
 
-
 class ProjectUpdateRequest(BaseModel):
     """Partial payload to update a project's base metadata."""
-
     name: str | None = Field(default=None, min_length=2, max_length=150)
     total_m2: float | None = Field(default=None, gt=0)
     start_date: date | None = None
     target_days: int | None = Field(default=None, gt=0, le=3650)
     status: ProjectStatus | None = None
 
-
 class ProjectResponse(BaseModel):
     """Base project representation returned in list and update endpoints."""
-
     id: UUID
     user_id: UUID
     name: str
@@ -62,6 +66,7 @@ class MilestoneRecord(BaseModel):
     target_day: int = Field(gt=0)
     depends_on_milestone_id: UUID | None = None
     validation_type: ValidationType
+    phase: MilestonePhase = "obra_gris"
     status: MilestoneStatus
     completed_at: datetime | None = None
     created_at: datetime | None = None
@@ -75,6 +80,7 @@ class MilestoneCreateRequest(BaseModel):
     target_day: int = Field(gt=0, le=3650)
     depends_on_milestone_id: UUID | None = None
     validation_type: ValidationType = "manual_checklist"
+    phase: MilestonePhase = "obra_gris"
 
 
 class MilestoneUpdateRequest(BaseModel):
@@ -84,6 +90,7 @@ class MilestoneUpdateRequest(BaseModel):
     target_day: int | None = Field(default=None, gt=0, le=3650)
     depends_on_milestone_id: UUID | None = None
     validation_type: ValidationType | None = None
+    phase: MilestonePhase | None = None
     status: MilestoneStatus | None = None
 
 
@@ -136,7 +143,9 @@ class ProjectPresetResponse(BaseModel):
     custom_waste_percentage: float | None = Field(default=None, ge=0, le=100)
     effective_waste_percentage: float | None = Field(default=None, ge=0, le=100)
     preset_name: str | None = None
+    preset_category: PresetCategory | None = None
     preset_unit: str | None = None
+    calculated_materials: MaterialCalculationResult | None = None
     created_at: datetime | None = None
 
 
@@ -165,23 +174,24 @@ class ProjectDetailResponse(ProjectResponse):
     milestones: list[EnrichedMilestoneResponse]
     project_presets: list[ProjectPresetResponse]
     schedule_summary: ProjectScheduleSummaryResponse
+    projected_materials: ProjectMaterialsSummary = Field(default_factory=ProjectMaterialsSummary)
+    global_progress_percentage: float = Field(default=0.0, ge=0, le=100)
 
     @classmethod
     def assemble(
-        cls,
-        project: ProjectResponse,
-        milestones: list[MilestoneRecord],
-        presets: list[ProjectPresetResponse],
-        summary: ProjectScheduleSummary,
+        cls, project: ProjectResponse, milestones: list[MilestoneRecord],
+        presets: list[ProjectPresetResponse], summary: ProjectScheduleSummary,
+        latest_audit_progress: float | None = None,
     ) -> "ProjectDetailResponse":
         """Assemble full ProjectDetailResponse from raw records and schedule summary."""
         enriched = [
             EnrichedMilestoneResponse.from_projection(m, summary.milestone_projections[m.id])
             for m in milestones
         ]
+        calcs = [p.calculated_materials for p in presets if p.calculated_materials is not None]
         return cls(
-            **project.model_dump(),
-            milestones=enriched,
-            project_presets=presets,
+            **project.model_dump(), milestones=enriched, project_presets=presets,
             schedule_summary=ProjectScheduleSummaryResponse.from_summary(summary),
+            projected_materials=summarize_project_materials(calcs),
+            global_progress_percentage=calculate_global_progress(milestones, latest_audit_progress),
         )

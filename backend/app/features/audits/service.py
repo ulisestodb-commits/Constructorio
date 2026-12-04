@@ -1,20 +1,21 @@
 """Business logic service for site photo audits, material justification, and PDF exports."""
 
 import logging
-import math
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import NoReturn
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
 
 from app.features.audits import schemas as s
-from app.features.audits.repository import AuditsRepository
-from app.features.presets import schemas as ps
-from app.features.presets.service import (
-    COMMERCIAL_BAR_LENGTH_METERS,
-    calculate_material_consumption,
+from app.features.audits.materials_calculator import (
+    OBRA_GRIS_WEIGHTS,
+    apply_monotonic_progress,
+    calculate_justified_materials,
+    calculate_obra_gris_progress,
 )
+from app.features.audits.milestone_sync import sync_milestones_from_audit
+from app.features.audits.repository import AuditsRepository, AuditStorageError
 from app.features.projects.schedule_calculator import calculate_project_schedule
 from app.features.projects.schemas import ProjectResponse, ProjectScheduleSummaryResponse
 from app.integrations.gemini_vision import (
@@ -25,78 +26,28 @@ from app.integrations.gemini_vision import (
 from app.integrations.pdf_generator import generate_audit_report_pdf
 
 logger = logging.getLogger(__name__)
-ALLOWED_IMAGE_MIME_TYPES: dict[str, str] = {
-    "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
-}
-EXT_TO_MIME_TYPE: dict[str, str] = {
+ALLOWED_MIME: dict[str, str] = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+EXT_TO_MIME: dict[str, str] = {
     "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
 }
+__all__ = [
+    "AuditsService",
+    "OBRA_GRIS_WEIGHTS",
+    "calculate_justified_materials",
+    "calculate_obra_gris_progress",
+]
 
 
 def _abort(code: int, detail: str) -> NoReturn:
     raise HTTPException(status_code=code, detail=detail)
 
 
-def _accumulate_totals(
-    result: ps.MaterialCalculationResult,
-    totals: dict[str, ps.CalculatedMaterialBreakdown],
-    steel_ml: dict[str, float],
-) -> None:
-    for key, mat in result.materials.items():
-        prev = totals.get(key)
-        totals[key] = ps.CalculatedMaterialBreakdown(
-            net_quantity=round((prev.net_quantity if prev else 0.0) + mat.net_quantity, 4),
-            gross_quantity=round((prev.gross_quantity if prev else 0.0) + mat.gross_quantity, 4),
-        )
-    for key, bar_req in result.steel_bars_12m.items():
-        steel_ml[key] = steel_ml.get(key, 0.0) + bar_req.total_ml
-
-
-def calculate_justified_materials(
-    recipes: list[s.ProjectPresetRecipe], previous_progress: float, new_progress: float
-) -> s.AuditMaterialsSummary:
-    """Scale assigned project presets by progress delta and aggregate justified materials."""
-    delta_pct = round(max(0.0, new_progress - previous_progress), 4)
-    progress_delta = delta_pct / 100.0
-    if progress_delta <= 0 or not recipes:
-        return s.AuditMaterialsSummary(progress_delta_percentage=delta_pct)
-
-    by_preset: list[ps.MaterialCalculationResult] = []
-    totals: dict[str, ps.CalculatedMaterialBreakdown] = {}
-    steel_ml: dict[str, float] = {}
-    for item in recipes:
-        scaled_qty = round(item.estimated_quantity * progress_delta, 4)
-        if scaled_qty <= 0:
-            continue
-        custom = item.custom_waste_percentage
-        waste = custom if custom is not None else item.preset.waste_percentage
-        res = calculate_material_consumption(
-            item.preset.model_copy(update={"waste_percentage": waste}), scaled_qty
-        )
-        by_preset.append(res)
-        _accumulate_totals(res, totals, steel_ml)
-
-    steel_bars = {
-        k: ps.SteelBarRequirement(
-            total_ml=round(ml, 4), commercial_bars_12m=math.ceil(ml / COMMERCIAL_BAR_LENGTH_METERS)
-        )
-        for k, ml in steel_ml.items()
-    }
-    return s.AuditMaterialsSummary(
-        progress_delta_percentage=delta_pct, by_preset=by_preset,
-        totals=totals, steel_bars_12m=steel_bars,
-    )
-
-
 class AuditsService:
     """Coordinates image validation, quota limits, vision analysis, materials, and PDFs."""
 
     def __init__(
-        self,
-        repository: AuditsRepository,
-        vision_client: VisionAnalyzer,
-        max_upload_size_mb: int = 5,
-        max_monthly_audits: int = 20,
+        self, repository: AuditsRepository, vision_client: VisionAnalyzer,
+        max_upload_size_mb: int = 5, max_monthly_audits: int = 20,
     ) -> None:
         self._repo = repository
         self._vision = vision_client
@@ -109,34 +60,74 @@ class AuditsService:
         return self._repo.list_audits(project_id)
 
     def create_audit(
-        self, project_id: UUID, user_id: str, image_bytes: bytes, content_type: str | None
+        self, project_id: UUID, user_id: str, image_bytes: bytes, content_type: str | None,
+        audit_date: date | None = None,
     ) -> s.AuditResponse:
         """Validate image & quota, store photo, run Gemini Vision, and persist materials."""
         project = self._require_access(project_id, user_id, require_architect=True)
         ext, mime_type = self._validate_image(image_bytes, content_type)
         self._enforce_monthly_quota(project_id)
-        previous = self._repo.get_latest_completed_audit(project_id)
+        resolved_date = audit_date or date.today()
+        previous = self._repo.get_latest_completed_audit(project_id, on_or_before=resolved_date)
         prev_bytes, prev_mime = self._load_previous_photo(previous)
         audit_id = uuid4()
-        storage_path = f"{project_id}/{audit_id}.{ext}"
-        self._repo.upload_photo(storage_path, image_bytes, mime_type)
+        path = f"{project_id}/{audit_id}.{ext}"
+        try:
+            self._repo.upload_photo(path, image_bytes, mime_type)
+            ctx = f"{project.name} ({project.total_m2} m2, inicio {project.start_date})"
+            prev_cats = previous.calculated_materials_json.category_progress if previous else None
+            vision = self._vision.analyze_construction_progress(
+                image_bytes, mime_type, prev_bytes, ctx, prev_mime,
+                previous_category_progress=prev_cats,
+            )
+            created, effective_cats = self._save_calculated_audit(
+                audit_id, project_id, user_id, path, resolved_date, previous, vision
+            )
+            sync_milestones_from_audit(
+                project, self._repo.list_milestones(project.id),
+                effective_cats, resolved_date, self._repo.update_milestone_status,
+            )
+            return created
+        except (VisionAnalysisError, AuditStorageError) as exc:
+            self._repo.delete_photo(path)
+            logger.error("Audit creation failed for %s: %s", path, exc)
+            _abort(status.HTTP_502_BAD_GATEWAY, str(exc))
 
-        context = f"{project.name} ({project.total_m2} m2, inicio {project.start_date})"
-        vision = self._analyze_or_cleanup(
-            storage_path, image_bytes, mime_type, prev_bytes, prev_mime, context
-        )
+    def _save_calculated_audit(
+        self, audit_id: UUID, project_id: UUID, user_id: str, path: str,
+        resolved_date: date, previous: s.AuditResponse | None, vision: VisionAnalysisResult,
+    ) -> tuple[s.AuditResponse, dict[str, float]]:
+        prev_cats = previous.calculated_materials_json.category_progress if previous else None
+        effective = apply_monotonic_progress(prev_cats or {}, vision.category_progress)
         prev_pct = previous.progress_percentage if previous else None
+        prev_global = prev_pct if prev_pct is not None else 0.0
+        global_pct = max(prev_global, calculate_obra_gris_progress(effective))
         materials = calculate_justified_materials(
             self._repo.list_project_preset_recipes(project_id),
-            prev_pct if prev_pct is not None else 0.0,
-            vision.progress_percentage,
+            prev_global, global_pct,
+            previous_category_progress=prev_cats, new_category_progress=effective,
         )
-        return self._repo.create_audit(s.AuditCreateRecord(
-            id=audit_id, project_id=project_id, user_id=UUID(user_id),
-            image_url=storage_path, previous_audit_id=previous.id if previous else None,
-            progress_percentage=vision.progress_percentage,
+        created = self._repo.create_audit(s.AuditCreateRecord(
+            id=audit_id, project_id=project_id, user_id=UUID(user_id), image_url=path,
+            previous_audit_id=previous.id if previous else None,
+            progress_percentage=global_pct, audit_date=resolved_date,
             ai_observations=vision.format_summary(), calculated_materials_json=materials,
         ))
+        return created, effective
+
+    def delete_audit(self, project_id: UUID, audit_id: UUID, user_id: str) -> None:
+        """Delete a site audit and its stored photo (architect role required)."""
+        self._require_access(project_id, user_id, require_architect=True)
+        audit = self._repo.get_audit(project_id, audit_id)
+        if audit is None:
+            _abort(status.HTTP_404_NOT_FOUND, "Audit not found.")
+        try:
+            if not self._repo.delete_audit(project_id, audit_id):
+                _abort(status.HTTP_404_NOT_FOUND, "Audit not found.")
+        except AuditStorageError as exc:
+            _abort(status.HTTP_502_BAD_GATEWAY, str(exc))
+        if audit.image_url:
+            self._repo.delete_photo(audit.image_url)
 
     def generate_report_pdf(self, project_id: UUID, audit_id: UUID, user_id: str) -> bytes:
         """Build a Spanish PDF progress and justified materials report for an audit."""
@@ -153,10 +144,10 @@ class AuditsService:
     def _require_access(
         self, project_id: UUID, user_id: str, require_architect: bool = False
     ) -> ProjectResponse:
-        project = self._repo.get_project(project_id)
-        if project is None:
+        found = self._repo.get_project_with_role(project_id, user_id)
+        if found is None:
             _abort(status.HTTP_404_NOT_FOUND, "Project not found.")
-        role = self._repo.get_member_role(project_id, user_id)
+        project, role = found
         if role is None:
             _abort(status.HTTP_403_FORBIDDEN, "Project access denied.")
         if require_architect and role != "architect":
@@ -165,33 +156,24 @@ class AuditsService:
 
     def _validate_image(self, image_bytes: bytes, content_type: str | None) -> tuple[str, str]:
         mime = (content_type or "").split(";")[0].strip().lower()
-        ext = ALLOWED_IMAGE_MIME_TYPES.get(mime)
+        ext = ALLOWED_MIME.get(mime)
         if ext is None:
-            _abort(status.HTTP_400_BAD_REQUEST, "Unsupported MIME type. Use JPEG, PNG, or WebP.")
+            _abort(status.HTTP_400_BAD_REQUEST, "Tipo MIME no soportado. Usá JPEG, PNG o WebP.")
         if not image_bytes:
-            _abort(status.HTTP_400_BAD_REQUEST, "Uploaded image file is empty.")
+            _abort(status.HTTP_400_BAD_REQUEST, "El archivo de imagen está vacío.")
         if len(image_bytes) > self._max_upload_bytes:
-            _abort(status.HTTP_413_CONTENT_TOO_LARGE, "Image exceeds maximum allowed size of 5 MB.")
+            _abort(
+                status.HTTP_413_CONTENT_TOO_LARGE, "La imagen supera el máximo permitido de 5 MB."
+            )
         return ext, mime
 
     def _enforce_monthly_quota(self, project_id: UUID) -> None:
         month_start = datetime.now(tz=UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         if self._repo.count_monthly_audits(project_id, month_start) >= self._max_monthly_audits:
-            _abort(status.HTTP_429_TOO_MANY_REQUESTS, "Monthly audit limit reached.")
+            _abort(status.HTTP_429_TOO_MANY_REQUESTS, "Se alcanzó el límite mensual de auditorías.")
 
     def _load_previous_photo(self, previous: s.AuditResponse | None) -> tuple[bytes | None, str]:
         if previous is None or not previous.image_url:
             return None, "image/jpeg"
         ext = previous.image_url.rsplit(".", maxsplit=1)[-1].lower()
-        mime = EXT_TO_MIME_TYPE.get(ext, "image/jpeg")
-        return self._repo.download_photo(previous.image_url), mime
-
-    def _analyze_or_cleanup(
-        self, path: str, img: bytes, mime: str, prev: bytes | None, prev_mime: str, ctx: str
-    ) -> VisionAnalysisResult:
-        try:
-            return self._vision.analyze_construction_progress(img, mime, prev, ctx, prev_mime)
-        except VisionAnalysisError as exc:
-            self._repo.delete_photo(path)
-            logger.error("Vision analysis failed for %s: %s", path, exc)
-            _abort(status.HTTP_502_BAD_GATEWAY, str(exc))
+        return self._repo.download_photo(previous.image_url), EXT_TO_MIME.get(ext, "image/jpeg")

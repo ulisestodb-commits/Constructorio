@@ -1,5 +1,6 @@
 export type ProjectStatus = "active" | "paused" | "completed" | "archived";
 export type MilestoneStatus = "pending" | "in_progress" | "completed";
+export type MilestonePhase = "obra_gris" | "terminaciones";
 export type ValidationType = "ai_visual" | "manual_checklist";
 export type ScheduleStatus = "on_track" | "at_risk" | "delayed";
 export type PresetCategory =
@@ -31,6 +32,14 @@ export interface ProjectCreatePayload {
   auto_populate_milestones: boolean;
 }
 
+export interface ProjectUpdatePayload {
+  name?: string;
+  total_m2?: number;
+  start_date?: string;
+  target_days?: number;
+  status?: ProjectStatus;
+}
+
 export interface MilestoneItem {
   id: string;
   project_id: string;
@@ -39,6 +48,7 @@ export interface MilestoneItem {
   target_day: number;
   depends_on_milestone_id: string | null;
   validation_type: ValidationType;
+  phase: MilestonePhase;
   status: MilestoneStatus;
   completed_at: string | null;
   planned_date: string;
@@ -53,12 +63,14 @@ export interface MilestoneCreatePayload {
   target_day: number;
   depends_on_milestone_id: string | null;
   validation_type: ValidationType;
+  phase: MilestonePhase;
 }
 
 export interface MilestoneUpdatePayload {
   name?: string;
   target_day?: number;
   depends_on_milestone_id?: string | null;
+  phase?: MilestonePhase;
   status?: MilestoneStatus;
 }
 
@@ -70,8 +82,26 @@ export interface ProjectPresetItem {
   custom_waste_percentage: number | null;
   effective_waste_percentage: number | null;
   preset_name: string | null;
+  preset_category?: PresetCategory | null;
   preset_unit: string | null;
+  calculated_materials?: MaterialCalculationResult | null;
   created_at: string | null;
+}
+
+export interface MaterialCalculationResult {
+  preset_name: string;
+  unit: PresetUnit;
+  quantity: number;
+  waste_percentage: number;
+  materials: Record<string, CalculatedMaterialBreakdown>;
+  steel_bars_12m: Record<string, SteelBarRequirement>;
+  mesh_panels?: Record<string, MeshPanelRequirement>;
+}
+
+export interface ProjectMaterialsSummary {
+  totals: Record<string, CalculatedMaterialBreakdown>;
+  steel_bars_12m: Record<string, SteelBarRequirement>;
+  mesh_panels?: Record<string, MeshPanelRequirement>;
 }
 
 export interface ProjectPresetCreatePayload {
@@ -96,6 +126,8 @@ export interface ProjectDetail extends ProjectSummary {
   milestones: MilestoneItem[];
   project_presets: ProjectPresetItem[];
   schedule_summary: ScheduleSummary;
+  projected_materials?: ProjectMaterialsSummary;
+  global_progress_percentage?: number;
 }
 
 export interface PresetItem {
@@ -117,6 +149,14 @@ export interface PresetCreatePayload {
   waste_percentage: number;
 }
 
+export interface PresetUpdatePayload {
+  name?: string;
+  category?: PresetCategory;
+  unit?: PresetUnit;
+  base_consumption_json?: Record<string, number>;
+  waste_percentage?: number;
+}
+
 export type AuditStatus = "processing" | "completed" | "failed";
 
 export interface CalculatedMaterialBreakdown {
@@ -130,10 +170,17 @@ export interface SteelBarRequirement {
   bar_length_m: number;
 }
 
+export interface MeshPanelRequirement {
+  total_m2: number;
+  commercial_panels: number;
+  panel_area_m2: number;
+}
+
 export interface AuditMaterialsSummary {
   progress_delta_percentage: number;
   totals: Record<string, CalculatedMaterialBreakdown>;
   steel_bars_12m: Record<string, SteelBarRequirement>;
+  mesh_panels?: Record<string, MeshPanelRequirement>;
 }
 
 export interface AuditItem {
@@ -145,6 +192,7 @@ export interface AuditItem {
   progress_percentage: number | null;
   ai_observations: string | null;
   calculated_materials_json: AuditMaterialsSummary;
+  audit_date?: string | null;
   status: AuditStatus;
   created_at: string;
   updated_at: string | null;

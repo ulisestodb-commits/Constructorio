@@ -27,6 +27,7 @@ class PdfAuditInput(Protocol):
     progress_percentage: float | None
     ai_observations: str | None
     calculated_materials_json: object
+    audit_date: date | None
     created_at: datetime
 
 
@@ -63,9 +64,10 @@ def _render_header_and_schedule(
     pdf.ln(2)
     pdf.set_font("Helvetica", "", 11)
     status_label = SCHEDULE_STATUS_LABELS.get(schedule.schedule_status, schedule.schedule_status)
+    display_date = audit.audit_date or audit.created_at.date()
     rows = [
         f"Obra: {project.name} ({project.total_m2:.2f} m2)",
-        f"Fecha de auditoría: {audit.created_at.strftime('%d/%m/%Y %H:%M')}",
+        f"Fecha de auditoría: {display_date.strftime('%d/%m/%Y')}",
         f"Estado del cronograma: {status_label} (atraso: {schedule.overall_delay_days} días)",
         f"Fecha estimada de finalización: {schedule.projected_end_date.strftime('%d/%m/%Y')}",
     ]
@@ -99,39 +101,49 @@ def _as_mapping(raw: object) -> Mapping[str, object]:
     return {}
 
 
+def _format_commercial_unit(
+    key: str, steel_map: Mapping[str, object], mesh_map: Mapping[str, object]
+) -> str:
+    """Format commercial steel bars or welded mesh panels for PDF table cells."""
+    bar_entry = steel_map.get(key)
+    if isinstance(bar_entry, Mapping):
+        return f"{int(bar_entry.get('commercial_bars_12m', 0))} barras 12 m"
+    mesh_entry = mesh_map.get(key)
+    if isinstance(mesh_entry, Mapping):
+        return f"{int(mesh_entry.get('commercial_panels', 0))} paneles (2,40x6m)"
+    return "-"
+
+
 def _render_materials_table(pdf: FPDF, raw_materials: object) -> None:
-    """Render theoretical justified materials and 12 m commercial steel bars table."""
+    """Render theoretical justified materials, 12m bars, and 14.4 m2 mesh panels."""
     materials_json = _as_mapping(raw_materials)
     pdf.set_font("Helvetica", "B", 12)
     _next_line_cell(pdf, 0, 8, "Materiales Teóricos Justificados en esta Auditoría")
     totals = materials_json.get("totals")
-    steel_bars = materials_json.get("steel_bars_12m")
     if not isinstance(totals, Mapping) or not totals:
         pdf.set_font("Helvetica", "", 10)
         _next_line_cell(pdf, 0, 7, "No se registraron consumos justificados en este avance.")
         return
 
     pdf.set_font("Helvetica", "B", 10)
-    pdf.cell(80, 8, _safe_latin1("Material"), border=1)
-    pdf.cell(35, 8, _safe_latin1("Neto"), border=1, align="R")
-    pdf.cell(35, 8, _safe_latin1("Con desperdicio"), border=1, align="R")
-    _next_line_cell(pdf, 40, 8, "Barras 12 m", border=1, align="R")
+    pdf.cell(74, 8, _safe_latin1("Material"), border=1)
+    pdf.cell(32, 8, _safe_latin1("Neto"), border=1, align="R")
+    pdf.cell(34, 8, _safe_latin1("Con desperdicio"), border=1, align="R")
+    _next_line_cell(pdf, 50, 8, "Presentación comercial", border=1, align="R")
 
     pdf.set_font("Helvetica", "", 10)
-    steel_map = steel_bars if isinstance(steel_bars, Mapping) else {}
+    raw_steel = materials_json.get("steel_bars_12m")
+    raw_mesh = materials_json.get("mesh_panels")
+    steel_map = raw_steel if isinstance(raw_steel, Mapping) else {}
+    mesh_map = raw_mesh if isinstance(raw_mesh, Mapping) else {}
     for key, values in totals.items():
         if not isinstance(values, Mapping):
             continue
-        bar_entry = steel_map.get(key)
-        bars_text = (
-            f"{int(bar_entry.get('commercial_bars_12m', 0))} u."
-            if isinstance(bar_entry, Mapping)
-            else "-"
-        )
-        pdf.cell(80, 7, _safe_latin1(str(key).replace("_", " ").capitalize()), border=1)
-        pdf.cell(35, 7, f"{float(values.get('net_quantity', 0.0)):.2f}", border=1, align="R")
-        pdf.cell(35, 7, f"{float(values.get('gross_quantity', 0.0)):.2f}", border=1, align="R")
-        _next_line_cell(pdf, 40, 7, bars_text, border=1, align="R")
+        commercial_text = _format_commercial_unit(str(key), steel_map, mesh_map)
+        pdf.cell(74, 7, _safe_latin1(str(key).replace("_", " ").capitalize()), border=1)
+        pdf.cell(32, 7, f"{float(values.get('net_quantity', 0.0)):.2f}", border=1, align="R")
+        pdf.cell(34, 7, f"{float(values.get('gross_quantity', 0.0)):.2f}", border=1, align="R")
+        _next_line_cell(pdf, 50, 7, commercial_text, border=1, align="R")
 
 
 def generate_audit_report_pdf(

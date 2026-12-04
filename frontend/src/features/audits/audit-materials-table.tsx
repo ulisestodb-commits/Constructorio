@@ -1,9 +1,9 @@
-import type { AuditMaterialsSummary, SteelBarRequirement } from "@/lib/types";
-
-function formatMaterialName(key: string): string {
-  const words = key.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
+import { formatMaterialLabel } from "@/lib/material-labels";
+import type {
+  AuditMaterialsSummary,
+  MeshPanelRequirement,
+  SteelBarRequirement,
+} from "@/lib/types";
 
 export function AuditMaterialsTable({ materials }: { materials: AuditMaterialsSummary }) {
   const entries = Object.entries(materials.totals);
@@ -27,10 +27,11 @@ export function AuditMaterialsTable({ materials }: { materials: AuditMaterialsSu
             {entries.map(([key, item]) => (
               <MaterialRow
                 key={key}
-                label={formatMaterialName(key)}
+                label={formatMaterialLabel(key)}
                 net={item.net_quantity}
                 gross={item.gross_quantity}
                 steel={materials.steel_bars_12m[key]}
+                mesh={materials.mesh_panels?.[key]}
               />
             ))}
           </tbody>
@@ -47,16 +48,17 @@ function MaterialsTableHead() {
         <th className="px-3 py-2">Insumo</th>
         <th className="px-3 py-2 text-right">Neto</th>
         <th className="px-3 py-2 text-right">Con desperdicio</th>
-        <th className="px-3 py-2 text-right">Barras comerciales</th>
+        <th className="px-3 py-2 text-right">Presentación comercial</th>
       </tr>
     </thead>
   );
 }
 
 function MaterialRow({
-  label, net, gross, steel,
+  label, net, gross, steel, mesh,
 }: {
-  label: string; net: number; gross: number; steel?: SteelBarRequirement;
+  label: string; net: number; gross: number;
+  steel?: SteelBarRequirement; mesh?: MeshPanelRequirement;
 }) {
   return (
     <tr className="border-t border-slate-100 text-slate-700">
@@ -67,6 +69,10 @@ function MaterialRow({
         {steel ? (
           <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-semibold text-[#218C90]">
             {steel.commercial_bars_12m} barras de {steel.bar_length_m} m
+          </span>
+        ) : mesh ? (
+          <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-semibold text-[#218C90]">
+            {mesh.commercial_panels} paneles (2,40x6m)
           </span>
         ) : (
           <span className="text-slate-400">-</span>

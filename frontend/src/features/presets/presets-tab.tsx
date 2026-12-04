@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { AssignedPresetRow } from "@/features/presets/assigned-preset-row";
 import { AssignPresetForm } from "@/features/presets/assign-preset-form";
 import { CreatePresetForm } from "@/features/presets/create-preset-form";
+import { PresetCatalogSection } from "@/features/presets/preset-catalog-section";
+import { ProjectMaterialsSummaryCard } from "@/features/presets/project-materials-summary";
 import {
   assignProjectPreset,
   deleteProjectPreset,
@@ -16,48 +18,124 @@ import type {
   ProjectPresetUpdatePayload,
 } from "@/lib/types";
 
+type PresetsSubTab = "assigned" | "catalog";
+
 interface PresetsTabProps {
   project: ProjectDetail;
   catalogPresets: PresetItem[];
-  onRefresh: () => Promise<void>;
+  onProjectChange: Dispatch<SetStateAction<ProjectDetail | null>>;
+  onRefreshProject: () => Promise<void>;
   onPresetCreated: (preset: PresetItem) => void;
+  onPresetUpdated: (preset: PresetItem) => void;
+  onCatalogReplaced: (presets: PresetItem[]) => void;
+}
+
+function usePresetActions(
+  project: ProjectDetail,
+  onProjectChange: Dispatch<SetStateAction<ProjectDetail | null>>,
+  onRefreshProject: () => Promise<void>
+) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function onAssign(payload: ProjectPresetCreatePayload) {
+    setError(null); setNotice(null); setBusy(true);
+    try {
+      const saved = await assignProjectPreset(project.id, payload);
+      onProjectChange((p) => (p ? { ...p, project_presets: [...p.project_presets, saved] } : p));
+      await onRefreshProject();
+      setNotice(`Receta "${saved.preset_name ?? "seleccionada"}" asignada correctamente.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo asignar la receta.");
+    } finally { setBusy(false); }
+  }
+
+  async function onUpdate(itemId: string, payload: ProjectPresetUpdatePayload) {
+    setError(null); setNotice(null); setBusy(true);
+    try {
+      const saved = await updateProjectPreset(project.id, itemId, payload);
+      onProjectChange((p) =>
+        p ? { ...p, project_presets: p.project_presets.map((x) => (x.id === itemId ? saved : x)) } : p
+      );
+      await onRefreshProject();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo actualizar la receta.");
+    } finally { setBusy(false); }
+  }
+
+  async function onDelete(itemId: string) {
+    setError(null); setNotice(null); setBusy(true);
+    const snap = project.project_presets;
+    onProjectChange((p) => (p ? { ...p, project_presets: p.project_presets.filter((x) => x.id !== itemId) } : p));
+    try {
+      await deleteProjectPreset(project.id, itemId);
+      await onRefreshProject();
+    } catch (err) {
+      onProjectChange((p) => (p ? { ...p, project_presets: snap } : p));
+      setError(err instanceof Error ? err.message : "No se pudo quitar la receta.");
+    } finally { setBusy(false); }
+  }
+
+  return { busy, error, notice, onAssign, onUpdate, onDelete };
 }
 
 export function PresetsTab({
-  project, catalogPresets, onRefresh, onPresetCreated,
+  project, catalogPresets, onProjectChange, onRefreshProject,
+  onPresetCreated, onPresetUpdated, onCatalogReplaced,
 }: PresetsTabProps) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [subTab, setSubTab] = useState<PresetsSubTab>("assigned");
   const [showCreate, setShowCreate] = useState(false);
+  const { busy, error, notice, onAssign, onUpdate, onDelete } = usePresetActions(
+    project, onProjectChange, onRefreshProject
+  );
   const assignedIds = new Set(project.project_presets.map((item) => item.preset_id));
-
-  async function runAction(action: () => Promise<void>) {
-    setError(null);
-    setBusy(true);
-    try {
-      await action();
-      await onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo actualizar la receta.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <div className="space-y-5">
-      {error ? <p className="rounded-lg bg-red-50 px-4 py-3 text-xs text-red-700">{error}</p> : null}
-      <AssignPresetForm
-        presets={catalogPresets} assignedPresetIds={assignedIds} busy={busy}
-        onAssign={(p: ProjectPresetCreatePayload) => runAction(async () => { await assignProjectPreset(project.id, p); })}
+      <PresetsSubTabBar
+        active={subTab} assignedCount={project.project_presets.length}
+        catalogCount={catalogPresets.length} onSelect={setSubTab}
       />
-      <AssignedPresetsTable
-        project={project} busy={busy}
-        onUpdate={(id, p) => runAction(async () => { await updateProjectPreset(project.id, id, p); })}
-        onDelete={(id) => runAction(() => deleteProjectPreset(project.id, id))}
-      />
-      <CustomPresetToggle show={showCreate} onToggle={() => setShowCreate((v) => !v)}
-        onCreated={(p) => { onPresetCreated(p); setShowCreate(false); }} />
+      {subTab === "assigned" ? (
+        <>
+          <AssignPresetForm presets={catalogPresets} assignedPresetIds={assignedIds} busy={busy} onAssign={onAssign} />
+          {notice ? <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-700">{notice}</p> : null}
+          {error ? <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">{error}</p> : null}
+          <AssignedPresetsTable project={project} catalogPresets={catalogPresets} busy={busy} onUpdate={onUpdate} onDelete={onDelete} />
+          <ProjectMaterialsSummaryCard summary={project.projected_materials} />
+        </>
+      ) : (
+        <>
+          <CustomPresetToggle show={showCreate} onToggle={() => setShowCreate((v) => !v)}
+            onCreated={(p) => { onPresetCreated(p); setShowCreate(false); }} />
+          <PresetCatalogSection presets={catalogPresets} onCatalogReplaced={onCatalogReplaced} onPresetUpdated={onPresetUpdated} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function PresetsSubTabBar({
+  active, assignedCount, catalogCount, onSelect,
+}: {
+  active: PresetsSubTab; assignedCount: number; catalogCount: number;
+  onSelect: (tab: PresetsSubTab) => void;
+}) {
+  const items: { key: PresetsSubTab; label: string }[] = [
+    { key: "assigned", label: `Asignadas a esta obra (${assignedCount})` },
+    { key: "catalog", label: `Catálogo del estudio (${catalogCount})` },
+  ];
+  return (
+    <div className="inline-flex rounded-lg border border-slate-200 bg-[#F4F7F9] p-1">
+      {items.map((item) => (
+        <button key={item.key} type="button" onClick={() => onSelect(item.key)}
+          className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+            active === item.key ? "bg-white text-[#16273E] shadow-xs" : "text-slate-600 hover:text-[#16273E]"
+          }`}>
+          {item.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -69,7 +147,7 @@ function CustomPresetToggle(
     <>
       <div className="flex justify-end">
         <button type="button" onClick={onToggle} className="text-xs font-medium text-[#218C90] hover:underline">
-          {show ? "Ocultar formulario de preset personalizado" : "+ Crear preset personalizado del estudio"}
+          {show ? "Ocultar formulario" : "+ Crear receta personalizada"}
         </button>
       </div>
       {show ? <CreatePresetForm onCreated={onCreated} /> : null}
@@ -78,9 +156,9 @@ function CustomPresetToggle(
 }
 
 function AssignedPresetsTable({
-  project, busy, onUpdate, onDelete,
+  project, catalogPresets, busy, onUpdate, onDelete,
 }: {
-  project: ProjectDetail; busy: boolean;
+  project: ProjectDetail; catalogPresets: PresetItem[]; busy: boolean;
   onUpdate: (id: string, p: ProjectPresetUpdatePayload) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
@@ -93,23 +171,26 @@ function AssignedPresetsTable({
   }
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
-      <table className="w-full min-w-[640px] text-left">
+      <table className="w-full min-w-[680px] text-left">
         <thead className="bg-[#F4F7F9] text-[11px] font-semibold uppercase tracking-wide text-slate-500">
           <tr>
-            <th className="px-3 py-3">Receta</th>
-            <th className="px-3 py-3">Cantidad est.</th>
-            <th className="px-3 py-3">Desp. custom (%)</th>
-            <th className="px-3 py-3">Desp. efectivo</th>
+            <th className="px-3 py-3">Receta</th><th className="px-3 py-3">Categoría</th>
+            <th className="px-3 py-3">Cantidad</th><th className="px-3 py-3">Desperdicio</th>
             <th className="px-3 py-3 text-right">Acciones</th>
           </tr>
         </thead>
         <tbody>
-          {project.project_presets.map((item) => (
-            <AssignedPresetRow
-              key={`${item.id}-${item.estimated_quantity}-${item.custom_waste_percentage ?? "null"}`}
-              item={item} busy={busy} onUpdate={onUpdate} onDelete={onDelete}
-            />
-          ))}
+          {project.project_presets.map((item) => {
+            const match = catalogPresets.find((p) => p.id === item.preset_id);
+            return (
+              <AssignedPresetRow
+                key={`${item.id}-${item.estimated_quantity}-${item.custom_waste_percentage ?? "null"}`}
+                item={item} category={item.preset_category ?? match?.category ?? null}
+                standardWaste={match?.waste_percentage ?? null}
+                busy={busy} onUpdate={onUpdate} onDelete={onDelete}
+              />
+            );
+          })}
         </tbody>
       </table>
     </div>

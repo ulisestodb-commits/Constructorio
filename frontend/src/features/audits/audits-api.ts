@@ -15,9 +15,22 @@ export function listAudits(projectId: string): Promise<AuditItem[]> {
   return apiRequest<AuditItem[]>(`/api/v1/projects/${projectId}/audits`);
 }
 
-export async function uploadAudit(projectId: string, file: File): Promise<AuditItem> {
+export function deleteAudit(projectId: string, auditId: string): Promise<void> {
+  return apiRequest<void>(`/api/v1/projects/${projectId}/audits/${auditId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function uploadAudit(
+  projectId: string,
+  file: File,
+  auditDate?: string
+): Promise<AuditItem> {
   const formData = new FormData();
   formData.append("file", file);
+  if (auditDate) {
+    formData.append("audit_date", auditDate);
+  }
   try {
     return await apiRequest<AuditItem>(`/api/v1/projects/${projectId}/audits`, {
       method: "POST",

@@ -1,38 +1,53 @@
 """Persistence protocol and Supabase repository for site audits and storage."""
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 from uuid import UUID
 
-import httpx
-
+from app.core.database import SUPABASE_ERRORS
 from app.features.audits.schemas import (
     AuditCreateRecord,
     AuditResponse,
     ProjectPresetRecipe,
 )
 from app.features.presets.schemas import PresetBase
-from app.features.projects.schemas import MilestoneRecord, ProjectResponse, ProjectRole
+from app.features.projects.schemas import (
+    MilestoneRecord,
+    MilestoneStatus,
+    ProjectResponse,
+    ProjectRole,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class AuditStorageError(RuntimeError):
+    """Raised when uploading or persisting an audit fails in Supabase."""
 
 
 class AuditsRepository(Protocol):
     """Persistence and storage contract for site audits."""
 
-    def get_project(self, project_id: UUID) -> ProjectResponse | None: ...
-    def get_member_role(self, project_id: UUID, user_id: str) -> ProjectRole | None: ...
+    def get_project_with_role(
+        self, project_id: UUID, user_id: str
+    ) -> tuple[ProjectResponse, ProjectRole | None] | None: ...
     def list_milestones(self, project_id: UUID) -> list[MilestoneRecord]: ...
     def list_project_preset_recipes(self, project_id: UUID) -> list[ProjectPresetRecipe]: ...
     def count_monthly_audits(self, project_id: UUID, month_start: datetime) -> int: ...
     def list_audits(self, project_id: UUID) -> list[AuditResponse]: ...
-    def get_latest_completed_audit(self, project_id: UUID) -> AuditResponse | None: ...
+    def get_latest_completed_audit(
+        self, project_id: UUID, on_or_before: date | None = None
+    ) -> AuditResponse | None: ...
     def get_audit(self, project_id: UUID, audit_id: UUID) -> AuditResponse | None: ...
     def upload_photo(self, path: str, data: bytes, mime_type: str) -> None: ...
     def download_photo(self, path: str) -> bytes | None: ...
     def delete_photo(self, path: str) -> None: ...
     def create_audit(self, record: AuditCreateRecord) -> AuditResponse: ...
+    def delete_audit(self, project_id: UUID, audit_id: UUID) -> bool: ...
+    def update_milestone_status(
+        self, milestone_id: UUID, status_value: MilestoneStatus, completed_at: datetime | None
+    ) -> MilestoneRecord: ...
 
 
 def _parse_preset_recipe(row: dict[str, object]) -> ProjectPresetRecipe | None:
@@ -60,20 +75,23 @@ class SupabaseAuditsRepository:
     def _tbl(self, name: str) -> object:
         return self._db.table(name)  # type: ignore[attr-defined]
 
-    def get_project(self, project_id: UUID) -> ProjectResponse | None:
-        res = self._tbl("projects").select("*").eq("id", str(project_id)).limit(1).execute()  # type: ignore[attr-defined]
-        return ProjectResponse.model_validate(res.data[0]) if res.data else None
-
-    def get_member_role(self, project_id: UUID, user_id: str) -> ProjectRole | None:
+    def get_project_with_role(
+        self, project_id: UUID, user_id: str
+    ) -> tuple[ProjectResponse, ProjectRole | None] | None:
         res = (
-            self._tbl("project_members")  # type: ignore[attr-defined]
-            .select("role")
-            .eq("project_id", str(project_id))
-            .eq("user_id", user_id)
+            self._tbl("projects")  # type: ignore[attr-defined]
+            .select("*, project_members(role)")
+            .eq("id", str(project_id))
+            .eq("project_members.user_id", user_id)
             .limit(1)
             .execute()
         )
-        return res.data[0]["role"] if res.data else None  # type: ignore[return-value]
+        if not res.data:
+            return None
+        row = res.data[0]
+        members = row.get("project_members") or []
+        role: ProjectRole | None = members[0]["role"] if members else None
+        return ProjectResponse.model_validate(row), role
 
     def list_milestones(self, project_id: UUID) -> list[MilestoneRecord]:
         q = self._tbl("milestones").select("*").eq("project_id", str(project_id))  # type: ignore[attr-defined]
@@ -102,52 +120,76 @@ class SupabaseAuditsRepository:
 
     def list_audits(self, project_id: UUID) -> list[AuditResponse]:
         q = self._tbl("audits").select("*").eq("project_id", str(project_id))  # type: ignore[attr-defined]
-        res = q.order("created_at").execute()
+        res = q.order("audit_date").order("created_at").execute()
         return [AuditResponse.model_validate(row) for row in res.data]
 
-    def get_latest_completed_audit(self, project_id: UUID) -> AuditResponse | None:
-        res = (
+    def get_latest_completed_audit(
+        self, project_id: UUID, on_or_before: date | None = None
+    ) -> AuditResponse | None:
+        query = (
             self._tbl("audits")  # type: ignore[attr-defined]
             .select("*")
             .eq("project_id", str(project_id))
             .eq("status", "completed")
-            .order("created_at", desc=True)
-            .limit(1)
-            .execute()
         )
+        if on_or_before is not None:
+            query = query.lte("audit_date", on_or_before.isoformat())
+        res = query.order("audit_date", desc=True).order("created_at", desc=True).limit(1).execute()
         return AuditResponse.model_validate(res.data[0]) if res.data else None
 
     def get_audit(self, project_id: UUID, audit_id: UUID) -> AuditResponse | None:
         res = (
-            self._tbl("audits")  # type: ignore[attr-defined]
-            .select("*")
-            .eq("project_id", str(project_id))
-            .eq("id", str(audit_id))
-            .limit(1)
-            .execute()
+            self._tbl("audits").select("*")  # type: ignore[attr-defined]
+            .eq("project_id", str(project_id)).eq("id", str(audit_id)).limit(1).execute()
         )
         return AuditResponse.model_validate(res.data[0]) if res.data else None
 
     def upload_photo(self, path: str, data: bytes, mime_type: str) -> None:
-        bucket = self._db.storage.from_(self._bucket)  # type: ignore[attr-defined]
-        bucket.upload(path, data, {"content-type": mime_type})
+        try:
+            self._db.storage.from_(self._bucket).upload(path, data, {"content-type": mime_type})  # type: ignore[attr-defined]
+        except SUPABASE_ERRORS as exc:
+            logger.exception("Storage upload failed for %s: %s", path, exc)
+            raise AuditStorageError("No se pudo subir la foto a Storage.") from exc
 
     def download_photo(self, path: str) -> bytes | None:
         try:
-            bucket = self._db.storage.from_(self._bucket)  # type: ignore[attr-defined]
-            data: bytes = bucket.download(path)
+            data: bytes = self._db.storage.from_(self._bucket).download(path)  # type: ignore[attr-defined]
             return data
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
+        except SUPABASE_ERRORS as exc:
             logger.warning("Could not download previous audit photo %s: %s", path, exc)
             return None
 
     def delete_photo(self, path: str) -> None:
         try:
-            bucket = self._db.storage.from_(self._bucket)  # type: ignore[attr-defined]
-            bucket.remove([path])
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
+            self._db.storage.from_(self._bucket).remove([path])  # type: ignore[attr-defined]
+        except SUPABASE_ERRORS as exc:
             logger.warning("Could not clean up audit photo %s: %s", path, exc)
 
     def create_audit(self, record: AuditCreateRecord) -> AuditResponse:
-        res = self._tbl("audits").insert(record.model_dump(mode="json")).execute()  # type: ignore[attr-defined]
-        return AuditResponse.model_validate(res.data[0])
+        try:
+            res = self._tbl("audits").insert(record.model_dump(mode="json")).execute()  # type: ignore[attr-defined]
+            return AuditResponse.model_validate(res.data[0])
+        except SUPABASE_ERRORS as exc:
+            logger.exception("Failed to insert audit %s: %s", record.id, exc)
+            raise AuditStorageError("No se pudo guardar la auditoría en la base de datos.") from exc
+
+    def delete_audit(self, project_id: UUID, audit_id: UUID) -> bool:
+        try:
+            res = (
+                self._tbl("audits").delete()  # type: ignore[attr-defined]
+                .eq("project_id", str(project_id)).eq("id", str(audit_id)).execute()
+            )
+            return bool(res.data)
+        except SUPABASE_ERRORS as exc:
+            logger.exception("Failed to delete audit %s: %s", audit_id, exc)
+            raise AuditStorageError("No se pudo eliminar la auditoría.") from exc
+
+    def update_milestone_status(
+        self, milestone_id: UUID, status_value: MilestoneStatus, completed_at: datetime | None
+    ) -> MilestoneRecord:
+        updates: dict[str, object] = {
+            "status": status_value,
+            "completed_at": completed_at.isoformat() if completed_at else None,
+        }
+        res = self._tbl("milestones").update(updates).eq("id", str(milestone_id)).execute()  # type: ignore[attr-defined]
+        return MilestoneRecord.model_validate(res.data[0])

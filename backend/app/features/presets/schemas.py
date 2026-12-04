@@ -95,6 +95,14 @@ class SteelBarRequirement(BaseModel):
     bar_length_m: int = 12
 
 
+class MeshPanelRequirement(BaseModel):
+    """Welded mesh area converted to commercial 2.40 x 6 m (14.4 m2) panels."""
+
+    total_m2: NonNegativeFloat
+    commercial_panels: int = Field(ge=0)
+    panel_area_m2: float = 14.4
+
+
 class MaterialCalculationResult(BaseModel):
     """Full material consumption breakdown for a preset and target quantity."""
 
@@ -104,3 +112,12 @@ class MaterialCalculationResult(BaseModel):
     waste_percentage: NonNegativeFloat
     materials: dict[str, CalculatedMaterialBreakdown]
     steel_bars_12m: dict[str, SteelBarRequirement]
+    mesh_panels: dict[str, MeshPanelRequirement] = Field(default_factory=dict)
+
+
+class ProjectMaterialsSummary(BaseModel):
+    """Consolidated projected materials across all presets assigned to a project."""
+
+    totals: dict[str, CalculatedMaterialBreakdown] = Field(default_factory=dict)
+    steel_bars_12m: dict[str, SteelBarRequirement] = Field(default_factory=dict)
+    mesh_panels: dict[str, MeshPanelRequirement] = Field(default_factory=dict)

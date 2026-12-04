@@ -6,38 +6,41 @@ import {
   createPreset,
   PRESET_CATEGORY_LABELS,
   PRESET_CATEGORY_ORDER,
+  PRESET_UNIT_LABELS,
 } from "@/features/presets/presets-api";
+import { MATERIAL_OPTIONS } from "@/lib/material-labels";
 import type { PresetCategory, PresetItem, PresetUnit } from "@/lib/types";
 
-interface MaterialDraft {
+export interface MaterialDraft {
   key: string;
   qty: string;
 }
+
+const PRESET_UNIT_ORDER: PresetUnit[] = ["m2", "m3", "ml"];
 
 export function CreatePresetForm({ onCreated }: { onCreated: (preset: PresetItem) => void }) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<PresetCategory>("masonry");
   const [unit, setUnit] = useState<PresetUnit>("m2");
   const [waste, setWaste] = useState("5");
-  const [rows, setRows] = useState<MaterialDraft[]>([{ key: "cemento_bolsas_50kg", qty: "0.2" }]);
+  const [rows, setRows] = useState<MaterialDraft[]>([{ key: "cemento_bolsas_25kg", qty: "0.4" }]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    const materials = Object.fromEntries(rows.filter((r) => r.key.trim()).map((r) => [r.key.trim(), Number(r.qty)]));
+    const materials = Object.fromEntries(
+      rows.filter((r) => r.key.trim()).map((r) => [r.key.trim(), Number(r.qty)])
+    );
     setSaving(true);
     try {
       onCreated(await createPreset({
         name: name.trim(), category, unit, base_consumption_json: materials, waste_percentage: Number(waste),
       }));
       setName("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo crear el preset.");
-    } finally {
-      setSaving(false);
-    }
+    } catch (err) { setError(err instanceof Error ? err.message : "No se pudo crear el preset."); }
+    finally { setSaving(false); }
   }
 
   return (
@@ -62,33 +65,47 @@ function PresetMetaInputs(p: {
 }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-      <input type="text" required minLength={2} value={p.name} onChange={(e) => p.onName(e.target.value)}
-        placeholder="Nombre de la receta"
-        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs outline-none focus:border-[#218C90]" />
-      <select value={p.category} onChange={(e) => p.onCategory(e.target.value as PresetCategory)}
-        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#218C90]">
-        {PRESET_CATEGORY_ORDER.map((c) => (
-          <option key={c} value={c}>{PRESET_CATEGORY_LABELS[c]}</option>
-        ))}
-      </select>
-      <select value={p.unit} onChange={(e) => p.onUnit(e.target.value as PresetUnit)}
-        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#218C90]">
-        <option value="m2">m²</option><option value="m3">m³</option><option value="ml">ml</option>
-      </select>
-      <input type="number" step="0.1" min="0" max="100" required value={p.waste}
-        onChange={(e) => p.onWaste(e.target.value)} placeholder="Desperdicio %"
-        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs outline-none focus:border-[#218C90]" />
+      <div>
+        <label className="mb-1 block text-xs font-medium text-slate-600">Nombre de la receta</label>
+        <input type="text" required minLength={2} value={p.name} onChange={(e) => p.onName(e.target.value)}
+          placeholder="Ej. Tabique divisor 12"
+          className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs outline-none focus:border-[#218C90]" />
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium text-slate-600">Categoría</label>
+        <select value={p.category} onChange={(e) => p.onCategory(e.target.value as PresetCategory)}
+          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#218C90]">
+          {PRESET_CATEGORY_ORDER.map((c) => <option key={c} value={c}>{PRESET_CATEGORY_LABELS[c]}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium text-slate-600">Unidad de medida</label>
+        <select value={p.unit} onChange={(e) => p.onUnit(e.target.value as PresetUnit)}
+          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#218C90]">
+          {PRESET_UNIT_ORDER.map((u) => <option key={u} value={u}>{PRESET_UNIT_LABELS[u]}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium text-slate-600">Desperdicio (%)</label>
+        <input type="number" step="0.1" min="0" max="100" required value={p.waste}
+          onChange={(e) => p.onWaste(e.target.value)}
+          className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs outline-none focus:border-[#218C90]" />
+      </div>
     </div>
   );
 }
 
-function MaterialDraftList({ rows, onChange }: { rows: MaterialDraft[]; onChange: (r: MaterialDraft[]) => void }) {
+export function MaterialDraftList({ rows, onChange }: { rows: MaterialDraft[]; onChange: (r: MaterialDraft[]) => void }) {
   return (
     <div className="space-y-2">
-      <p className="text-xs font-medium text-slate-600">Consumo base por unidad</p>
+      <label className="block text-xs font-medium text-slate-600">Consumo base por unidad</label>
+      <datalist id="constructorio-material-keys">
+        {MATERIAL_OPTIONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </datalist>
       {rows.map((row, idx) => (
         <div key={idx} className="flex items-center gap-2">
-          <input type="text" required value={row.key} placeholder="Ej. acero_10mm_ml"
+          <input type="text" list="constructorio-material-keys" required value={row.key}
+            placeholder="Seleccioná o escribí un insumo"
             onChange={(e) => onChange(rows.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)))}
             className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs outline-none focus:border-[#218C90]" />
           <input type="number" step="0.001" min="0" required value={row.qty}

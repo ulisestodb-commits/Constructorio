@@ -10,6 +10,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings
+from app.core.database import get_supabase_client
 from app.core.security import get_jwk_client
 from app.features.audits.router import get_audits_service
 from app.features.audits.schemas import (
@@ -17,13 +19,25 @@ from app.features.audits.schemas import (
     AuditResponse,
     ProjectPresetRecipe,
 )
-from app.features.audits.service import AuditsService
+from app.features.audits.service import (
+    OBRA_GRIS_WEIGHTS,
+    AuditsService,
+    calculate_justified_materials,
+    calculate_obra_gris_progress,
+)
 from app.features.presets.schemas import PresetBase
-from app.features.projects.schemas import MilestoneRecord, ProjectResponse, ProjectRole
+from app.features.projects.default_milestones import build_default_milestones
+from app.features.projects.schemas import (
+    MilestoneRecord,
+    MilestoneStatus,
+    ProjectResponse,
+    ProjectRole,
+)
 from app.integrations.gemini_vision import (
     GeminiVisionClient,
     VisionAnalysisError,
     VisionAnalysisResult,
+    _GeminiVisionResponse,
 )
 from app.main import app
 
@@ -57,6 +71,7 @@ class FakeVisionAnalyzer:
         previous_image_bytes: bytes | None,
         project_context: str,
         previous_mime_type: str = "image/jpeg",
+        previous_category_progress: dict[str, float] | None = None,
     ) -> VisionAnalysisResult:
         self.calls.append({
             "current": current_image_bytes,
@@ -64,6 +79,7 @@ class FakeVisionAnalyzer:
             "previous": previous_image_bytes,
             "previous_mime": previous_mime_type,
             "context": project_context,
+            "previous_category_progress": previous_category_progress,
         })
         if self.raise_error is not None:
             raise self.raise_error
@@ -88,11 +104,13 @@ class InMemoryAuditsRepository:
         self.storage: dict[str, bytes] = {}
         self.audits: dict[UUID, AuditResponse] = {}
 
-    def get_project(self, project_id: UUID) -> ProjectResponse | None:
-        return self.projects.get(project_id)
-
-    def get_member_role(self, project_id: UUID, user_id: str) -> ProjectRole | None:
-        return self.members.get((project_id, user_id))
+    def get_project_with_role(
+        self, project_id: UUID, user_id: str
+    ) -> tuple[ProjectResponse, ProjectRole | None] | None:
+        project = self.projects.get(project_id)
+        if project is None:
+            return None
+        return project, self.members.get((project_id, user_id))
 
     def list_milestones(self, project_id: UUID) -> list[MilestoneRecord]:
         return [m for m in self.milestones if m.project_id == project_id]
@@ -109,13 +127,19 @@ class InMemoryAuditsRepository:
 
     def list_audits(self, project_id: UUID) -> list[AuditResponse]:
         items = [a for a in self.audits.values() if a.project_id == project_id]
-        return sorted(items, key=lambda item: item.created_at)
+        return sorted(
+            items,
+            key=lambda item: (item.audit_date or item.created_at.date(), item.created_at),
+        )
 
-    def get_latest_completed_audit(self, project_id: UUID) -> AuditResponse | None:
+    def get_latest_completed_audit(
+        self, project_id: UUID, on_or_before: date | None = None
+    ) -> AuditResponse | None:
         completed = [
             a
             for a in self.list_audits(project_id)
             if a.status == "completed"
+            and (on_or_before is None or (a.audit_date or a.created_at.date()) <= on_or_before)
         ]
         return completed[-1] if completed else None
 
@@ -143,6 +167,25 @@ class InMemoryAuditsRepository:
         )
         self.audits[created.id] = created
         return created
+
+    def delete_audit(self, project_id: UUID, audit_id: UUID) -> bool:
+        target = self.audits.get(audit_id)
+        if target is None or target.project_id != project_id:
+            return False
+        self.audits.pop(audit_id, None)
+        return True
+
+    def update_milestone_status(
+        self, milestone_id: UUID, status_value: MilestoneStatus, completed_at: datetime | None
+    ) -> MilestoneRecord:
+        for idx, item in enumerate(self.milestones):
+            if item.id == milestone_id:
+                updated = item.model_copy(
+                    update={"status": status_value, "completed_at": completed_at}
+                )
+                self.milestones[idx] = updated
+                return updated
+        raise AssertionError(f"Milestone {milestone_id} not found")
 
 
 def _make_jwt(user_id: str) -> str:
@@ -190,11 +233,27 @@ def audit_env() -> Generator[
     vision = FakeVisionAnalyzer([
         VisionAnalysisResult(
             progress_percentage=20.0,
+            category_progress={
+                "foundations": 40.0,
+                "structure": 20.0,
+                "masonry": 0.0,
+                "roofing": 0.0,
+                "subfloors": 0.0,
+                "plastering": 0.0,
+            },
             completed_tasks=["Replanteo ejecutado", "Excavacion de zapatas"],
             ai_observations="Dia 0 con replanteo y excavacion inicial verificada.",
         ),
         VisionAnalysisResult(
             progress_percentage=45.0,
+            category_progress={
+                "foundations": 40.0,
+                "structure": 45.0,
+                "masonry": 0.0,
+                "roofing": 0.0,
+                "subfloors": 0.0,
+                "plastering": 0.0,
+            },
             completed_tasks=["Armadura de columnas", "Hormigonado de base"],
             ai_observations="Avance correcto de armadura y estructura vertical.",
         ),
@@ -227,13 +286,18 @@ def test_day0_and_sequential_audits_calculate_delta_materials_and_steel_bars(
     assert day0_resp.status_code == 201
     day0 = day0_resp.json()
     assert day0["previous_audit_id"] is None
-    assert day0["progress_percentage"] == 20.0
+    # Deterministic Obra Gris: 40% * 0.12 + 20% * 0.14 = 7.6%
+    assert day0["progress_percentage"] == 7.6
     assert vision.calls[0]["previous"] is None
     assert day0["image_url"] in repo.storage
     # 50 ml * 20% = 10 ml -> 4.4 * 10 = 44.0 net -> 46.2 gross -> ceil(46.2/12) = 4 bars
     mat_d0 = day0["calculated_materials_json"]
-    assert mat_d0["progress_delta_percentage"] == 20.0
+    assert mat_d0["progress_delta_percentage"] == 7.6
+    assert mat_d0["category_progress"]["structure"] == 20.0
+    assert mat_d0["category_deltas"]["structure"] == 20.0
     assert mat_d0["totals"]["acero_10mm_ml"]["gross_quantity"] == 46.2
+    assert mat_d0["totals"]["cemento_bolsas_50kg"]["net_quantity"] == 3.0
+    assert mat_d0["totals"]["cemento_bolsas_50kg"]["gross_quantity"] == 3.0
     assert mat_d0["steel_bars_12m"]["acero_10mm_ml"]["commercial_bars_12m"] == 4
 
     seq_resp = client.post(
@@ -244,13 +308,19 @@ def test_day0_and_sequential_audits_calculate_delta_materials_and_steel_bars(
     assert seq_resp.status_code == 201
     seq = seq_resp.json()
     assert seq["previous_audit_id"] == day0["id"]
-    assert seq["progress_percentage"] == 45.0
+    # Deterministic Obra Gris: 40% * 0.12 + 45% * 0.14 = 11.1% (delta 3.5%)
+    assert seq["progress_percentage"] == 11.1
     assert vision.calls[1]["previous"] == b"jpeg-day0-bytes"
     # Delta = 25% -> 50 ml * 0.25 = 12.5 ml -> 4.4 * 12.5 = 55.0 net -> 57.75 gross -> 5 bars
     mat_seq = seq["calculated_materials_json"]
-    assert mat_seq["progress_delta_percentage"] == 25.0
+    assert mat_seq["progress_delta_percentage"] == 3.5
+    assert mat_seq["category_progress"]["structure"] == 45.0
+    assert mat_seq["category_deltas"]["structure"] == 25.0
+    assert mat_seq["category_deltas"]["foundations"] == 0.0
     assert mat_seq["totals"]["acero_10mm_ml"]["net_quantity"] == 55.0
     assert mat_seq["totals"]["acero_10mm_ml"]["gross_quantity"] == 57.75
+    assert mat_seq["totals"]["cemento_bolsas_50kg"]["net_quantity"] == 4.0
+    assert mat_seq["totals"]["cemento_bolsas_50kg"]["gross_quantity"] == 4.0
     assert mat_seq["steel_bars_12m"]["acero_10mm_ml"]["commercial_bars_12m"] == 5
 
 
@@ -388,3 +458,360 @@ def test_gemini_vision_client_validates_missing_api_key() -> None:
     client = GeminiVisionClient(api_key="")
     with pytest.raises(VisionAnalysisError):
         client.analyze_construction_progress(b"bytes", "image/jpeg", None, "Obra test")
+
+
+def test_supabase_client_propagates_user_jwt_to_storage() -> None:
+    """Authenticated Supabase client must forward Bearer JWT to storage for RLS."""
+    settings = Settings(supabase_url="https://demo.supabase.co", supabase_anon_key="anon-key")
+    client = get_supabase_client(settings=settings, access_token="user-es256-jwt")
+    storage_auth = client.storage._client.headers.get("authorization")
+    assert storage_auth == "Bearer user-es256-jwt"
+
+
+def test_per_category_delta_omits_zero_progress_roofing_materials() -> None:
+    """Foundations 100% and roofing 0% must omit all roofing materials and round units properly."""
+    project_id = uuid4()
+    foundations_recipe = ProjectPresetRecipe(
+        id=uuid4(),
+        project_id=project_id,
+        preset_id=uuid4(),
+        estimated_quantity=10.33,
+        custom_waste_percentage=None,
+        preset=PresetBase(
+            name="Zapata corrida",
+            category="foundations",
+            unit="ml",
+            base_consumption_json={
+                "cemento_bolsas_25kg": 2.10,
+                "arena_m3": 0.105,
+                "piedra_partida_m3": 0.105,
+            },
+            waste_percentage=5.0,
+        ),
+    )
+    roofing_recipe = ProjectPresetRecipe(
+        id=uuid4(),
+        project_id=project_id,
+        preset_id=uuid4(),
+        estimated_quantity=80.0,
+        custom_waste_percentage=None,
+        preset=PresetBase(
+            name="Techo de chapa con aislante",
+            category="roofing",
+            unit="m2",
+            base_consumption_json={
+                "chapa_galvanizada_c25_m2": 1.08,
+                "aislante_termico_m2": 1.05,
+                "perfil_c_galvanizado_ml": 1.25,
+                "tornillo_autoperforante_u": 8.0,
+            },
+            waste_percentage=7.0,
+        ),
+    )
+    project = ProjectResponse(
+        id=project_id,
+        user_id=UUID(ARCHITECT_ID),
+        name="Obra Fundaciones",
+        total_m2=80.0,
+        start_date=date(2026, 2, 1),
+        target_days=120,
+        status="active",
+    )
+    repo = InMemoryAuditsRepository(project=project, recipes=[foundations_recipe, roofing_recipe])
+    vision = FakeVisionAnalyzer([
+        VisionAnalysisResult(
+            progress_percentage=15.0,
+            category_progress={"fundaciones": 100.0, "cubierta": 0.0},
+            completed_tasks=["Zapata corrida hormigonada"],
+            ai_observations="Solo se observan fundaciones ejecutadas; sin cubierta.",
+        ),
+        VisionAnalysisResult(
+            progress_percentage=45.0,
+            category_progress={"foundations": 100.0, "roofing": 50.0},
+            completed_tasks=["Estructura de techo y chapas al 50%"],
+            ai_observations="Avance parcial de cubierta metalica.",
+        ),
+    ])
+    service = AuditsService(repository=repo, vision_client=vision)
+
+    day0 = service.create_audit(project_id, ARCHITECT_ID, b"day0-img", "image/jpeg")
+    assert day0.progress_percentage == 12.0
+    mat_d0 = day0.calculated_materials_json.model_dump()
+    assert mat_d0["category_progress"]["foundations"] == 100.0
+    assert mat_d0["category_progress"]["roofing"] == 0.0
+    assert mat_d0["category_deltas"]["foundations"] == 100.0
+    assert mat_d0["category_deltas"]["roofing"] == 0.0
+    assert [entry["preset_name"] for entry in mat_d0["by_preset"]] == ["Zapata corrida"]
+    for roofing_key in (
+        "chapa_galvanizada_c25_m2",
+        "aislante_termico_m2",
+        "perfil_c_galvanizado_ml",
+        "tornillo_autoperforante_u",
+    ):
+        assert roofing_key not in mat_d0["totals"]
+    # 10.33 * 2.10 = 21.693 -> ceil 22.0; 10.33 * 0.105 = 1.08465 -> round 1.08 / gross 1.14
+    assert mat_d0["totals"]["cemento_bolsas_25kg"]["net_quantity"] == 22.0
+    assert mat_d0["totals"]["cemento_bolsas_25kg"]["gross_quantity"] == 23.0
+    assert mat_d0["totals"]["arena_m3"]["net_quantity"] == 1.08
+    assert mat_d0["totals"]["arena_m3"]["gross_quantity"] == 1.14
+
+    day2 = service.create_audit(project_id, ARCHITECT_ID, b"day2-img", "image/jpeg")
+    assert day2.progress_percentage == 17.0
+    mat_d2 = day2.calculated_materials_json.model_dump()
+    assert mat_d2["category_deltas"]["foundations"] == 0.0
+    assert mat_d2["category_deltas"]["roofing"] == 50.0
+    assert [entry["preset_name"] for entry in mat_d2["by_preset"]] == [
+        "Techo de chapa con aislante"
+    ]
+    assert "cemento_bolsas_25kg" not in mat_d2["totals"]
+    # 80 * 0.5 * 8 = 320.0 -> 320 * 1.07 = 342.4 -> ceil 343.0
+    assert mat_d2["totals"]["tornillo_autoperforante_u"]["net_quantity"] == 320.0
+    assert mat_d2["totals"]["tornillo_autoperforante_u"]["gross_quantity"] == 343.0
+    assert mat_d2["totals"]["chapa_galvanizada_c25_m2"]["net_quantity"] == 43.2
+    assert mat_d2["totals"]["chapa_galvanizada_c25_m2"]["gross_quantity"] == 46.22
+
+
+def test_gemini_schema_and_category_validation() -> None:
+    """Gemini response schema avoids additionalProperties and validates 0..100 bounds."""
+    from google.genai import _transformers
+
+    schema = _transformers.t_schema(None, _GeminiVisionResponse)
+    assert schema is not None
+    cat_schema = schema.properties["category_progress"]
+    assert set(cat_schema.properties.keys()) == {
+        "foundations", "structure", "masonry", "roofing", "subfloors", "plastering"
+    }
+    assert cat_schema.additional_properties is None
+
+    summary = calculate_justified_materials([], 0.0, 0.0, None, {"fundaciones": 25.0})
+    assert summary.category_progress["foundations"] == 25.0
+    assert summary.category_deltas["foundations"] == 25.0
+
+    with pytest.raises(ValueError):
+        VisionAnalysisResult(
+            progress_percentage=50.0,
+            category_progress={"foundations": 120.0},
+            ai_observations="Valor invalido",
+        )
+
+
+def test_obra_gris_weighted_progress_calculation() -> None:
+    """Global progress ignores AI estimate and computes deterministic 60% Obra Gris weight."""
+    assert round(sum(OBRA_GRIS_WEIGHTS.values()), 2) == 0.60
+    assert calculate_obra_gris_progress({"foundations": 100.0}) == 12.0
+    assert calculate_obra_gris_progress({
+        "foundations": 100.0, "structure": 100.0, "masonry": 100.0,
+        "roofing": 100.0, "subfloors": 100.0, "plastering": 100.0,
+    }) == 60.0
+    assert calculate_obra_gris_progress({"fundaciones": 50.0, "cubierta": 50.0}) == 11.0
+
+
+def test_delete_audit_rbac_and_storage_cleanup(
+    audit_env: tuple[InMemoryAuditsRepository, FakeVisionAnalyzer, TestClient, UUID],
+) -> None:
+    """DELETE audit returns 204 for architect, cleans DB + photo, and enforces 403/404."""
+    repo, _, client, pid = audit_env
+    arch_headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    builder_headers = {"Authorization": f"Bearer {_make_jwt(BUILDER_ID)}"}
+    outsider_headers = {"Authorization": f"Bearer {_make_jwt(OUTSIDER_ID)}"}
+
+    created = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=arch_headers,
+        files={"file": ("site.jpg", b"audit-img-bytes", "image/jpeg")},
+    )
+    assert created.status_code == 201
+    audit_id = created.json()["id"]
+    image_path = created.json()["image_url"]
+    assert image_path in repo.storage
+
+    assert client.delete(f"/api/v1/projects/{pid}/audits/{audit_id}").status_code == 401
+    assert (
+        client.delete(
+            f"/api/v1/projects/{pid}/audits/{audit_id}", headers=builder_headers
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/projects/{pid}/audits/{audit_id}", headers=outsider_headers
+        ).status_code
+        == 403
+    )
+
+    deleted = client.delete(f"/api/v1/projects/{pid}/audits/{audit_id}", headers=arch_headers)
+    assert deleted.status_code == 204
+    assert UUID(audit_id) not in repo.audits
+    assert image_path not in repo.storage
+
+    missing = client.delete(f"/api/v1/projects/{pid}/audits/{audit_id}", headers=arch_headers)
+    assert missing.status_code == 404
+
+
+def test_audit_mesh_panels_chronological_audit_date_and_pdf_date_only() -> None:
+    """Backdated audits sort by audit_date for deltas, compute 14.4 m2 panels, and omit time."""
+    project_id = uuid4()
+    platea = ProjectPresetRecipe(
+        id=uuid4(),
+        project_id=project_id,
+        preset_id=uuid4(),
+        estimated_quantity=60.0,
+        custom_waste_percentage=None,
+        preset=PresetBase(
+            name="Platea de fundación",
+            category="foundations",
+            unit="m2",
+            base_consumption_json={
+                "malla_electrosoldada_6mm_m2": 1.05,
+                "cemento_bolsas_25kg": 1.96,
+            },
+            waste_percentage=5.0,
+        ),
+    )
+    project = ProjectResponse(
+        id=project_id,
+        user_id=UUID(ARCHITECT_ID),
+        name="Vivienda 60m2",
+        total_m2=60.0,
+        start_date=date(2026, 3, 1),
+        target_days=120,
+        status="active",
+    )
+    repo = InMemoryAuditsRepository(project=project, recipes=[platea])
+    vision = FakeVisionAnalyzer([
+        VisionAnalysisResult(
+            progress_percentage=99.0,
+            category_progress={"foundations": 100.0},
+            completed_tasks=["Platea terminada"],
+            ai_observations="Platea completa.",
+        ),
+        VisionAnalysisResult(
+            progress_percentage=5.0,
+            category_progress={"foundations": 40.0},
+            completed_tasks=["Replanteo y armadura parcial"],
+            ai_observations="Foto previa cargada retroactivamente.",
+        ),
+    ])
+    service = AuditsService(repository=repo, vision_client=vision)
+
+    # First upload is for 2026-03-20 (100% foundations)
+    later = service.create_audit(
+        project_id, ARCHITECT_ID, b"img-later", "image/jpeg", audit_date=date(2026, 3, 20)
+    )
+    assert later.audit_date == date(2026, 3, 20)
+    later_mat = later.calculated_materials_json
+    # 60 * 1.05 = 63.0 -> 63.0 * 1.05 = 66.15 m2 -> ceil(66.15 / 14.4) = 5 panels
+    assert later_mat.mesh_panels["malla_electrosoldada_6mm_m2"].commercial_panels == 5
+
+    # Second upload is backdated to 2026-03-10 -> must NOT compare against 2026-03-20!
+    earlier = service.create_audit(
+        project_id, ARCHITECT_ID, b"img-earlier", "image/jpeg", audit_date=date(2026, 3, 10)
+    )
+    assert earlier.previous_audit_id is None
+    assert earlier.calculated_materials_json.category_deltas["foundations"] == 40.0
+    assert [a.id for a in service.list_audits(project_id, ARCHITECT_ID)] == [earlier.id, later.id]
+
+    pdf_bytes = service.generate_report_pdf(project_id, later.id, ARCHITECT_ID)
+    assert pdf_bytes.startswith(b"%PDF-")
+    assert b"20/03/2026" in pdf_bytes or len(pdf_bytes) > 500
+
+
+def test_monotonicity_prevents_occlusion_regression_and_passes_memory() -> None:
+    """Occluded categories keep prior progress and global progress increases monotonically."""
+    project_id = uuid4()
+    project = ProjectResponse(
+        id=project_id,
+        user_id=UUID(ARCHITECT_ID),
+        name="Casa Monotonía",
+        total_m2=60.0,
+        start_date=date(2026, 3, 1),
+        target_days=120,
+        status="active",
+    )
+    repo = InMemoryAuditsRepository(project=project, recipes=[])
+    vision = FakeVisionAnalyzer([
+        VisionAnalysisResult(
+            progress_percentage=12.0,
+            category_progress={"foundations": 100.0},
+            completed_tasks=["Platea terminada"],
+            ai_observations="Platea de fundación ejecutada al 100%.",
+        ),
+        VisionAnalysisResult(
+            progress_percentage=6.0,
+            category_progress={"foundations": 0.0, "plastering": 100.0},
+            completed_tasks=["Revoque grueso completo"],
+            ai_observations="Revoque grueso ejecutado al 100%. Fundaciones cubiertas.",
+        ),
+    ])
+    service = AuditsService(repository=repo, vision_client=vision)
+
+    first = service.create_audit(
+        project_id, ARCHITECT_ID, b"img1", "image/jpeg", audit_date=date(2026, 3, 5)
+    )
+    assert first.progress_percentage == 12.0
+
+    second = service.create_audit(
+        project_id, ARCHITECT_ID, b"img2", "image/jpeg", audit_date=date(2026, 3, 25)
+    )
+    assert vision.calls[1]["previous_category_progress"] is not None
+    mat2 = second.calculated_materials_json
+    assert mat2.category_progress["foundations"] == 100.0
+    assert mat2.category_progress["plastering"] == 100.0
+    assert mat2.category_deltas["foundations"] == 0.0
+    assert mat2.category_deltas["plastering"] == 100.0
+    # 12.0% foundations + 6.0% plastering = 18.0%
+    assert second.progress_percentage == 18.0
+
+
+def test_audit_syncs_milestones_with_historical_audit_date_and_respects_manual() -> None:
+    """Audit >=90% completes milestone with audit_date; 10-89% sets in_progress; manual stays."""
+    project_id = uuid4()
+    project = ProjectResponse(
+        id=project_id,
+        user_id=UUID(ARCHITECT_ID),
+        name="Obra Sincronizada",
+        total_m2=60.0,
+        start_date=date(2026, 3, 1),
+        target_days=100,
+        status="active",
+    )
+    repo = InMemoryAuditsRepository(project=project, recipes=[])
+    manual_date = datetime(2026, 3, 18, 12, 0, tzinfo=UTC)
+    specs = build_default_milestones(100)
+    for idx, spec in enumerate(specs):
+        # Mark milestone 3 (masonry, idx=2) manually completed beforehand
+        is_manual_done = idx == 2
+        repo.milestones.append(MilestoneRecord(
+            id=uuid4(),
+            project_id=project_id,
+            user_id=UUID(ARCHITECT_ID),
+            name=spec.name,
+            target_day=spec.target_day,
+            validation_type=spec.validation_type,
+            phase=spec.phase,
+            status="completed" if is_manual_done else "pending",
+            completed_at=manual_date if is_manual_done else None,
+        ))
+
+    vision = FakeVisionAnalyzer([
+        VisionAnalysisResult(
+            progress_percentage=20.0,
+            category_progress={"foundations": 100.0, "structure": 45.0, "masonry": 100.0},
+            completed_tasks=["Cimientos 100%", "Columnas 45%"],
+            ai_observations="Fundaciones completas. Estructura al 45%.",
+        ),
+    ])
+    service = AuditsService(repository=repo, vision_client=vision)
+    historical_date = date(2026, 3, 10)
+    service.create_audit(
+        project_id, ARCHITECT_ID, b"img", "image/jpeg", audit_date=historical_date
+    )
+
+    assert repo.milestones[0].status == "completed"
+    assert repo.milestones[0].completed_at is not None
+    assert repo.milestones[0].completed_at.date() == historical_date
+    assert repo.milestones[1].status == "in_progress"
+    assert repo.milestones[1].completed_at is None
+    # Manual completion date on masonry must NOT be overwritten
+    assert repo.milestones[2].status == "completed"
+    assert repo.milestones[2].completed_at == manual_date

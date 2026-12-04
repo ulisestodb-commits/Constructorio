@@ -86,9 +86,17 @@ function MilestoneDateCells(
       <td className="px-3 py-3 whitespace-nowrap">{formatDateAr(milestone.planned_date)}</td>
       <td className="px-3 py-3 whitespace-nowrap font-medium text-[#16273E]">{formatDateAr(milestone.projected_date)}</td>
       <td className="px-3 py-3 whitespace-nowrap">
-        {milestone.effective_delay_days > 0 ? (
-          <span className="rounded bg-red-50 px-2 py-0.5 font-medium text-red-700">+{milestone.effective_delay_days}d</span>
-        ) : <span className="text-slate-400">0d</span>}
+        {milestone.delay_days > 0 ? (
+          <span className="rounded bg-red-50 px-2 py-0.5 font-medium text-red-700">
+            Atraso +{milestone.delay_days}d
+          </span>
+        ) : milestone.inherited_delay_days > 0 ? (
+          <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
+            Reprogramado (+{milestone.inherited_delay_days}d)
+          </span>
+        ) : (
+          <span className="text-slate-400">En fecha</span>
+        )}
       </td>
       <td className="px-3 py-3 text-right">
         <button type="button" disabled={busy} onClick={onDelete} title="Eliminar hito"

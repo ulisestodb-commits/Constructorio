@@ -18,7 +18,9 @@ class Settings(BaseSettings):
     app_name: str = "Constructorio API"
     environment: str = "development"
     api_v1_prefix: str = "/api/v1"
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+    )
 
     supabase_url: str = ""
     supabase_anon_key: str = ""

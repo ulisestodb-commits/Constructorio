@@ -7,13 +7,14 @@ from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.database import get_supabase_client
 from app.core.security import AuthenticatedUser, get_current_user
+from app.features.presets.repository import SupabasePresetsRepository
 from app.features.presets.schemas import (
     PresetCategory,
     PresetCreateRequest,
     PresetResponse,
     PresetUpdateRequest,
 )
-from app.features.presets.service import PresetsService, SupabasePresetsRepository
+from app.features.presets.service import PresetsService
 
 router = APIRouter(prefix="/presets", tags=["presets"])
 
@@ -32,8 +33,17 @@ async def list_presets(
     service: Annotated[PresetsService, Depends(get_presets_service)],
     category: Annotated[PresetCategory | None, Query()] = None,
 ) -> list[PresetResponse]:
-    """List global default presets combined with the authenticated user's presets."""
+    """List user's presets, cloning standard recipes on first access."""
     return service.list_presets(user_id=current_user.user_id, category=category)
+
+
+@router.post("/restore-defaults", response_model=list[PresetResponse])
+async def restore_default_presets(
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[PresetsService, Depends(get_presets_service)],
+) -> list[PresetResponse]:
+    """Restore or re-insert standard recipes for the authenticated user."""
+    return service.restore_defaults(user_id=current_user.user_id)
 
 
 @router.post("", response_model=PresetResponse, status_code=status.HTTP_201_CREATED)

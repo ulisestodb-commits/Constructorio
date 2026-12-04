@@ -9,7 +9,10 @@ from fastapi import HTTPException, status
 
 from app.features.projects import schemas as s
 from app.features.projects.default_milestones import build_default_milestones
-from app.features.projects.repository import ProjectsRepository
+from app.features.projects.repository import (
+    DuplicateProjectPresetError,
+    ProjectsRepository,
+)
 from app.features.projects.schedule_calculator import (
     calculate_project_schedule,
     validate_no_dependency_cycle,
@@ -51,7 +54,8 @@ class ProjectsService:
         project = self._require_access(project_id, user_id)
         milestones = self._repo.list_milestones(project_id)
         presets = self._repo.list_project_presets(project_id)
-        return self._build_detail(project, milestones, presets, reference_date)
+        audit_pct = self._repo.get_latest_audit_progress(project_id)
+        return self._build_detail(project, milestones, presets, reference_date, audit_pct)
 
     def update_project(
         self, project_id: UUID, user_id: str, payload: s.ProjectUpdateRequest
@@ -78,7 +82,10 @@ class ProjectsService:
     ) -> s.EnrichedMilestoneResponse:
         """Edit milestone fields, validate dependency acyclicity, and manage completed_at."""
         project = self._require_access(project_id, user_id, require_architect=True)
-        milestones, target = self._find_milestone(project_id, milestone_id)
+        milestones = self._repo.list_milestones(project_id)
+        target = next((m for m in milestones if m.id == milestone_id), None)
+        if target is None:
+            _abort(status.HTTP_404_NOT_FOUND, "Milestone not found.")
         if "depends_on_milestone_id" in payload.model_fields_set:
             self._validate_parent(milestones, milestone_id, payload.depends_on_milestone_id)
         completed_at, set_completed = self._resolve_completed_at(target, payload)
@@ -90,8 +97,8 @@ class ProjectsService:
     def delete_milestone(self, project_id: UUID, milestone_id: UUID, user_id: str) -> None:
         """Delete a milestone from the project (architect role required)."""
         self._require_access(project_id, user_id, require_architect=True)
-        self._find_milestone(project_id, milestone_id)
-        self._repo.delete_milestone(milestone_id)
+        if not self._repo.delete_milestone(project_id, milestone_id):
+            _abort(status.HTTP_404_NOT_FOUND, "Milestone not found.")
 
     def add_project_preset(
         self, project_id: UUID, user_id: str, payload: s.ProjectPresetCreateRequest
@@ -103,42 +110,26 @@ class ProjectsService:
             _abort(status.HTTP_404_NOT_FOUND, "Preset not found.")
         if not preset.is_default and str(preset.user_id) != user_id:
             _abort(status.HTTP_403_FORBIDDEN, "Cannot use another user's private preset.")
-        assigned = self._repo.list_project_presets(project_id)
-        if any(item.preset_id == payload.preset_id for item in assigned):
-            _abort(status.HTTP_409_CONFLICT, "Preset already assigned to this project.")
-        return self._repo.create_project_preset(project_id, payload, preset)
+        try:
+            return self._repo.create_project_preset(project_id, payload, preset)
+        except DuplicateProjectPresetError as exc:
+            _abort(status.HTTP_409_CONFLICT, str(exc))
 
     def update_project_preset(
         self, project_id: UUID, item_id: UUID, user_id: str, payload: s.ProjectPresetUpdateRequest
     ) -> s.ProjectPresetResponse:
         """Update estimated quantity or custom waste on a project preset link."""
         self._require_access(project_id, user_id, require_architect=True)
-        existing = self._find_project_preset(project_id, item_id)
-        if not payload.model_dump(exclude_unset=True):
-            return existing
-        return self._repo.update_project_preset(item_id, payload)
+        updated = self._repo.update_project_preset(project_id, item_id, payload)
+        if updated is None:
+            _abort(status.HTTP_404_NOT_FOUND, "Project preset not found.")
+        return updated
 
     def delete_project_preset(self, project_id: UUID, item_id: UUID, user_id: str) -> None:
         """Remove a preset assignment from the project."""
         self._require_access(project_id, user_id, require_architect=True)
-        self._find_project_preset(project_id, item_id)
-        self._repo.delete_project_preset(item_id)
-
-    def _find_milestone(
-        self, project_id: UUID, milestone_id: UUID
-    ) -> tuple[list[s.MilestoneRecord], s.MilestoneRecord]:
-        milestones = self._repo.list_milestones(project_id)
-        target = next((m for m in milestones if m.id == milestone_id), None)
-        if target is None:
-            _abort(status.HTTP_404_NOT_FOUND, "Milestone not found.")
-        return milestones, target
-
-    def _find_project_preset(self, project_id: UUID, item_id: UUID) -> s.ProjectPresetResponse:
-        presets = self._repo.list_project_presets(project_id)
-        item = next((i for i in presets if i.id == item_id), None)
-        if item is None:
+        if not self._repo.delete_project_preset(project_id, item_id):
             _abort(status.HTTP_404_NOT_FOUND, "Project preset not found.")
-        return item
 
     def _populate_defaults(
         self, project_id: UUID, user_id: str, target_days: int
@@ -150,6 +141,7 @@ class ProjectsService:
             req = s.MilestoneCreateRequest(
                 name=spec.name, target_day=spec.target_day,
                 depends_on_milestone_id=parent_id, validation_type=spec.validation_type,
+                phase=spec.phase,
             )
             item = self._repo.create_milestone(project_id, user_id, req)
             key_to_id[spec.key] = item.id
@@ -159,10 +151,10 @@ class ProjectsService:
     def _require_access(
         self, project_id: UUID, user_id: str, require_architect: bool = False
     ) -> s.ProjectResponse:
-        project = self._repo.get_project(project_id)
-        if project is None:
+        found = self._repo.get_project_with_role(project_id, user_id)
+        if found is None:
             _abort(status.HTTP_404_NOT_FOUND, "Project not found.")
-        role = self._repo.get_member_role(project_id, user_id)
+        project, role = found
         if role is None:
             _abort(status.HTTP_403_FORBIDDEN, "Project access denied.")
         if require_architect and role != "architect":
@@ -192,8 +184,11 @@ class ProjectsService:
     def _build_detail(
         project: s.ProjectResponse, milestones: list[s.MilestoneRecord],
         presets: list[s.ProjectPresetResponse], reference_date: date | None = None,
+        latest_audit_progress: float | None = None,
     ) -> s.ProjectDetailResponse:
         summary = calculate_project_schedule(
             project.start_date, project.target_days, milestones, reference_date
         )
-        return s.ProjectDetailResponse.assemble(project, milestones, presets, summary)
+        return s.ProjectDetailResponse.assemble(
+            project, milestones, presets, summary, latest_audit_progress
+        )

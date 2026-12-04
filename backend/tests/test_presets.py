@@ -1,6 +1,6 @@
 """Unit tests for presets CRUD, ownership isolation, JWT auth, and steel calculations."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -46,13 +46,16 @@ class InMemoryPresetsRepository:
             item.id: item for item in (initial or [])
         }
 
-    def list_accessible(
+    def count_by_user(self, user_id: str) -> int:
+        return sum(1 for item in self._items.values() if str(item.user_id) == user_id)
+
+    def list_by_user(
         self, user_id: str, category: PresetCategory | None = None
     ) -> list[PresetResponse]:
         results = [
             item
             for item in self._items.values()
-            if (item.is_default or str(item.user_id) == user_id)
+            if str(item.user_id) == user_id
             and (category is None or item.category == category)
         ]
         return sorted(results, key=lambda item: (item.category, item.name))
@@ -72,6 +75,11 @@ class InMemoryPresetsRepository:
         )
         self._items[created.id] = created
         return created
+
+    def bulk_create(
+        self, user_id: str, payloads: Sequence[PresetCreateRequest]
+    ) -> list[PresetResponse]:
+        return [self.create(user_id=user_id, payload=p) for p in payloads]
 
     def update(self, preset_id: UUID, payload: PresetUpdateRequest) -> PresetResponse:
         existing = self._items[preset_id]
@@ -280,18 +288,18 @@ def test_list_create_update_delete_own_preset(
     api_client: TestClient,
     seed_data: tuple[PresetResponse, PresetResponse, PresetResponse],
 ) -> None:
-    """Authenticated user sees global + own presets and can CRUD only own presets."""
+    """Authenticated user sees only own presets and can CRUD only own presets."""
     token_a = _make_jwt(USER_A_ID)
     headers = {"Authorization": f"Bearer {token_a}"}
 
     list_resp = api_client.get("/api/v1/presets", headers=headers)
     assert list_resp.status_code == 200
     names = {item["name"] for item in list_resp.json()}
-    assert "Columna H°A° 20x20 1 planta" in names
     assert "Tabique personalizado 12" in names
+    assert "Columna H°A° 20x20 1 planta" not in names
     assert "Muro privado usuario B" not in names
 
-    filtered_resp = api_client.get("/api/v1/presets?category=structure", headers=headers)
+    filtered_resp = api_client.get("/api/v1/presets?category=masonry", headers=headers)
     assert filtered_resp.status_code == 200
     assert len(filtered_resp.json()) == 1
 
@@ -364,3 +372,75 @@ def test_get_jwk_client_builds_supabase_jwks_url() -> None:
     client = get_jwk_client(Settings(supabase_url="https://demo.supabase.co/"))
     assert client is not None
     assert client.uri == "https://demo.supabase.co/auth/v1/.well-known/jwks.json"
+
+
+def test_auto_clones_realistic_defaults_and_restores_without_breaking_ids(
+    api_client: TestClient,
+) -> None:
+    """First GET clones atomic 1-story defaults and restore preserves IDs."""
+    fresh_user_id = str(uuid4())
+    headers = {"Authorization": f"Bearer {_make_jwt(fresh_user_id)}"}
+
+    cloned_resp = api_client.get("/api/v1/presets", headers=headers)
+    assert cloned_resp.status_code == 200
+    cloned = cloned_resp.json()
+    by_name = {item["name"]: item for item in cloned}
+
+    expected_names = {
+        "Bases aisladas", "Zapata corrida", "Platea de fundación 15 cm",
+        "Viga encadenado 15x20", "Viga encadenado 20x20", "Columna 20x20",
+        "Muro de ladrillo común 15 cm", "Muro de ladrillo hueco 12 cm",
+        "Muro de ladrillo hueco 18 cm", "Techo de chapa con aislante",
+        "Contrapiso 12 cm", "Carpeta niveladora 3 cm", "Revoque grueso 2 cm", "Revoque fino",
+    }
+    assert set(by_name.keys()) == expected_names
+    assert "Bases aisladas + encadenado" not in by_name
+    assert (
+        "malla_electrosoldada_6mm_m2"
+        in by_name["Platea de fundación 15 cm"]["base_consumption_json"]
+    )
+    for item in cloned:
+        assert "(" not in item["name"]
+        assert item["user_id"] == fresh_user_id
+        assert item["is_default"] is False
+        assert "acero_12mm_ml" not in item["base_consumption_json"]
+        assert "arena_m2" not in item["base_consumption_json"]
+        assert "piedra_partida_m2" not in item["base_consumption_json"]
+
+    # Second GET must not duplicate cloned presets
+    assert len(api_client.get("/api/v1/presets", headers=headers).json()) == len(cloned)
+
+    # Edit one cloned preset and delete another, then restore defaults
+    platea = by_name["Platea de fundación 15 cm"]
+    zapata = by_name["Zapata corrida"]
+    assert (
+        api_client.patch(
+            f"/api/v1/presets/{platea['id']}", headers=headers, json={"waste_percentage": 19.0}
+        ).status_code
+        == 200
+    )
+    assert api_client.delete(f"/api/v1/presets/{zapata['id']}", headers=headers).status_code == 204
+
+    restored_resp = api_client.post("/api/v1/presets/restore-defaults", headers=headers)
+    assert restored_resp.status_code == 200
+    restored = restored_resp.json()
+    restored_by_name = {item["name"]: item for item in restored}
+    assert len(restored) == len(cloned)
+    assert restored_by_name["Platea de fundación 15 cm"]["id"] == platea["id"]
+    assert restored_by_name["Platea de fundación 15 cm"]["waste_percentage"] == 5.0
+    assert "Zapata corrida" in restored_by_name
+
+
+def test_calculate_welded_mesh_commercial_panels_14_4_m2() -> None:
+    """Welded mesh recipes calculate commercial 2.40 x 6 m (14.4 m2) panels."""
+    preset = PresetBase(
+        name="Platea de fundación 15 cm",
+        category="foundations",
+        unit="m2",
+        base_consumption_json={"malla_electrosoldada_6mm_m2": 1.05},
+        waste_percentage=5.0,
+    )
+    res = calculate_material_consumption(preset=preset, quantity=20.0)
+    # 20 * 1.05 = 21.0 net -> 21.0 * 1.05 = 22.05 m2 gross -> ceil(22.05 / 14.4) = 2 panels
+    assert res.materials["malla_electrosoldada_6mm_m2"].gross_quantity == 22.05
+    assert res.mesh_panels["malla_electrosoldada_6mm_m2"].commercial_panels == 2

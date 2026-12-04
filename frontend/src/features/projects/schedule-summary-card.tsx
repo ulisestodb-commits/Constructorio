@@ -2,6 +2,26 @@ import { AlertTriangle, CalendarCheck2, Clock } from "lucide-react";
 import { formatDateAr, SCHEDULE_STATUS_META } from "@/features/projects/status-badges";
 import type { ScheduleSummary } from "@/lib/types";
 
+export function GlobalProgressHeader({ progress }: { progress: number }) {
+  const clamped = Math.max(0, Math.min(100, progress));
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs">
+      <div className="mb-2 flex items-center justify-between text-xs">
+        <span className="font-semibold text-[#16273E]">Avance global de obra</span>
+        <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-semibold text-[#218C90]">
+          {clamped}%
+        </span>
+      </div>
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+        <div
+          className="h-full rounded-full bg-[#218C90] transition-all duration-300"
+          style={{ width: `${clamped}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function ScheduleSummaryCard({ summary }: { summary: ScheduleSummary }) {
   const meta = SCHEDULE_STATUS_META[summary.schedule_status];
   return (

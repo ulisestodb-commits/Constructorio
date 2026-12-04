@@ -1,9 +1,10 @@
 """HTTP router for project site audits, photo uploads, and PDF report exports."""
 
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
 
 from app.core.config import get_settings
 from app.core.database import get_supabase_client
@@ -38,6 +39,7 @@ async def create_audit(
     file: Annotated[UploadFile, File(...)],
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[AuditsService, Depends(get_audits_service)],
+    audit_date: Annotated[date | None, Form()] = None,
 ) -> AuditResponse:
     """Upload a site photograph, analyze progress via Gemini Vision, and persist materials."""
     image_bytes = await file.read()
@@ -46,6 +48,7 @@ async def create_audit(
         user_id=current_user.user_id,
         image_bytes=image_bytes,
         content_type=file.content_type,
+        audit_date=audit_date,
     )
 
 
@@ -74,3 +77,15 @@ async def download_audit_report_pdf(
     )
     headers = {"Content-Disposition": f'inline; filename="audit-{audit_id}.pdf"'}
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
+
+
+@router.delete("/{audit_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_audit(
+    project_id: UUID,
+    audit_id: UUID,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[AuditsService, Depends(get_audits_service)],
+) -> Response:
+    """Delete an audit record and its stored photograph (architect role required)."""
+    service.delete_audit(project_id=project_id, audit_id=audit_id, user_id=current_user.user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

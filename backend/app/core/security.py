@@ -1,7 +1,6 @@
 """Authentication and Supabase ES256 JWKS JWT verification."""
 
 import logging
-from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
 
@@ -19,6 +18,10 @@ bearer_scheme = HTTPBearer(auto_error=False)
 _UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
 _ALLOWED_ALGORITHMS = ["ES256"]
 _EXPECTED_AUDIENCE = "authenticated"
+_JWKS_LIFESPAN_SECONDS = 3600
+
+_jwk_client_singleton: PyJWKClient | None = None
+_jwk_client_url: str = ""
 
 
 class AuthenticatedUser(BaseModel):
@@ -38,24 +41,27 @@ def _unauthorized(detail: str) -> HTTPException:
     )
 
 
-@lru_cache
-def _cached_jwk_client(jwks_url: str) -> PyJWKClient:
-    """Return a cached PyJWKClient instance for the given JWKS URL."""
-    return PyJWKClient(jwks_url, cache_keys=True)
-
-
 def get_jwk_client(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> PyJWKClient | None:
-    """Build a Supabase JWKS client from SUPABASE_URL."""
+    """Return a module-level cached PyJWKClient singleton for Supabase JWKS."""
+    global _jwk_client_singleton, _jwk_client_url
     if not settings.supabase_url:
         return None
     jwks_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
-    return _cached_jwk_client(jwks_url)
+    if _jwk_client_singleton is None or _jwk_client_url != jwks_url:
+        _jwk_client_singleton = PyJWKClient(
+            jwks_url,
+            cache_keys=True,
+            cache_jwk_set=True,
+            lifespan=_JWKS_LIFESPAN_SECONDS,
+        )
+        _jwk_client_url = jwks_url
+    return _jwk_client_singleton
 
 
 def decode_supabase_jwt(token: str, jwk_client: PyJWKClient | None) -> AuthenticatedUser:
-    """Decode and validate a Supabase ES256 JWT using its public JWKS."""
+    """Decode and validate a Supabase ES256 JWT using its cached public JWKS."""
     if jwk_client is None:
         logger.error("SUPABASE_URL is not configured for JWKS verification.")
         raise _unauthorized("Invalid or expired authentication token.")
