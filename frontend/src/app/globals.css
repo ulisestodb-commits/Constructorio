@@ -1,21 +1,29 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f4f7f9;
-  --foreground: #16273e;
+  --background: #fafaf9;
+  --background-subtle: #f5f5f4;
+  --foreground: #1c1917;
   --surface: #ffffff;
-  --brand-navy: #16273e;
-  --brand-teal: #218c90;
-  --brand-teal-light: #2ea3a7;
+  --border-subtle: #e7e5e4;
+  --brand-terracotta: #c2410c;
+  --brand-terracotta-hover: #9a3412;
+  --brand-terracotta-tint: #fff7ed;
+  --surface-dark: #1c1917;
+  --surface-dark-elevated: #292524;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-background-subtle: var(--background-subtle);
   --color-foreground: var(--foreground);
   --color-surface: var(--surface);
-  --color-navy: var(--brand-navy);
-  --color-teal: var(--brand-teal);
-  --color-teal-light: var(--brand-teal-light);
+  --color-border-subtle: var(--border-subtle);
+  --color-terracotta: var(--brand-terracotta);
+  --color-terracotta-hover: var(--brand-terracotta-hover);
+  --color-terracotta-tint: var(--brand-terracotta-tint);
+  --color-charcoal: var(--surface-dark);
+  --color-charcoal-light: var(--surface-dark-elevated);
   --font-sans: var(--font-inter);
 }
 

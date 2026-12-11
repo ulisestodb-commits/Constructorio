@@ -51,7 +51,7 @@ export function AssignedPresetRow({
   return (
     <>
       <tr className="border-t border-slate-100 text-xs text-slate-700">
-        <td className="px-3 py-3 font-medium text-[#16273E]">{item.preset_name ?? "Receta"}</td>
+        <td className="px-3 py-3 font-medium text-[#1C1917]">{item.preset_name ?? "Receta"}</td>
         <td className="px-3 py-3 text-slate-500">
           {category ? PRESET_CATEGORY_LABELS[category] : "-"}
         </td>
@@ -72,7 +72,7 @@ export function AssignedPresetRow({
         />
       </tr>
       {expanded && item.calculated_materials ? (
-        <tr className="border-t border-slate-100 bg-[#F4F7F9]/70">
+        <tr className="border-t border-slate-100 bg-[#FAFAF9]/70">
           <td colSpan={5} className="px-4 py-3">
             <CalculatedMaterialsPreview
               calc={item.calculated_materials} unitLabel={unitLabel}
@@ -92,7 +92,7 @@ function CalculatedMaterialsPreview({
 }) {
   return (
     <div className="space-y-1.5 text-xs">
-      <p className="font-semibold text-[#16273E]">
+      <p className="font-semibold text-[#1C1917]">
         Insumos totales calculados para {quantity} {unitLabel} (desperdicio {calc.waste_percentage}%):
       </p>
       <div className="flex flex-wrap gap-x-5 gap-y-1 text-slate-600">
@@ -107,8 +107,8 @@ function CalculatedMaterialsPreview({
           return (
             <span key={key}>
               {formatMaterialLabel(key)}:{" "}
-              <strong className="text-[#16273E]">{vals.gross_quantity}</strong>
-              {extra ? <span className="font-medium text-[#218C90]">{extra}</span> : null}
+              <strong className="text-[#1C1917]">{vals.gross_quantity}</strong>
+              {extra ? <span className="font-medium text-[#C2410C]">{extra}</span> : null}
             </span>
           );
         })}
@@ -122,7 +122,7 @@ function QuantityCell(p: {
 }) {
   if (!p.editing) {
     return (
-      <td className="px-3 py-3 font-medium text-[#16273E] whitespace-nowrap">
+      <td className="px-3 py-3 font-medium text-[#1C1917] whitespace-nowrap">
         {p.estimated} {p.unitLabel}
       </td>
     );
@@ -131,7 +131,7 @@ function QuantityCell(p: {
     <td className="px-3 py-3">
       <div className="inline-flex items-center gap-1.5">
         <input type="number" step="0.01" min="0.01" value={p.qty} onChange={(e) => p.onQty(e.target.value)}
-          className="w-20 rounded border border-slate-300 px-2 py-1 text-xs outline-none focus:border-[#218C90]" />
+          className="w-20 rounded border border-slate-300 px-2 py-1 text-xs outline-none focus:border-[#C2410C]" />
         <span className="text-slate-500">{p.unitLabel}</span>
       </div>
     </td>
@@ -147,12 +147,12 @@ function WasteCell(p: {
       <td className="px-3 py-3">
         <input type="number" step="0.1" min="0" max="100" value={p.waste}
           placeholder={`${p.fallbackWaste}%`} onChange={(e) => p.onWaste(e.target.value)}
-          className="w-24 rounded border border-slate-300 px-2 py-1 text-xs outline-none focus:border-[#218C90]" />
+          className="w-24 rounded border border-slate-300 px-2 py-1 text-xs outline-none focus:border-[#C2410C]" />
       </td>
     );
   }
   return (
-    <td className="px-3 py-3 font-semibold text-[#218C90]">
+    <td className="px-3 py-3 font-semibold text-[#C2410C]">
       {p.effectiveWaste ?? p.fallbackWaste}%
     </td>
   );
@@ -177,12 +177,12 @@ function RowActions(p: {
     <td className="px-3 py-3 text-right whitespace-nowrap">
       {p.hasMaterials ? (
         <button type="button" onClick={p.onToggleExpand} title="Ver insumos calculados"
-          className="mr-1 rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#218C90]">
+          className="mr-1 rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#C2410C]">
           {p.expanded ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
         </button>
       ) : null}
       <button type="button" disabled={p.busy} onClick={p.onEdit} title="Editar"
-        className="mr-1 rounded p-1.5 text-[#218C90] hover:bg-teal-50 disabled:opacity-40"><Pencil className="h-4 w-4" /></button>
+        className="mr-1 rounded p-1.5 text-[#C2410C] hover:bg-[#FFF7ED] disabled:opacity-40"><Pencil className="h-4 w-4" /></button>
       <button type="button" disabled={p.busy} onClick={p.onDelete} title="Quitar"
         className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-500 hover:bg-red-50 hover:text-red-600 disabled:opacity-40">
         <Trash2 className="h-3.5 w-3.5" /> Quitar

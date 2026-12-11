@@ -59,11 +59,8 @@ class VisionAnalysisResult(BaseModel):
         return normalize_category_progress(value)
 
     def format_summary(self) -> str:
-        """Format observations and detected tasks into a Spanish technical summary."""
-        if not self.completed_tasks:
-            return self.ai_observations
-        tasks = "\n".join(f"- {task}" for task in self.completed_tasks)
-        return f"{self.ai_observations}\n\nTareas detectadas:\n{tasks}"
+        """Return the dry Spanish site-log summary for the audit."""
+        return self.ai_observations.strip()
 
 
 _GeminiCategoryProgress = create_model(
@@ -128,11 +125,14 @@ def _build_engineering_prompt(
         "Sin evidencia visual ni avance previo consolidado, el valor es 0.0."
     )
     tone = (
-        "Redacta `ai_observations` y `completed_tasks` como Director de Obra / Arquitecto "
-        "en Argentina: parte de obra tecnico, conciso y asertivo. PROHIBIDO usar frases "
-        "descriptivas o dudosas ('en la imagen se observa', 'parece haberse realizado', "
-        "'se evidencia', 'se ve'). Ej.: 'Mamposteria y encadenados ejecutados al 100%. "
-        "Revoque grueso interior y exterior completo. Cubierta pendiente.'"
+        "Redacta `ai_observations` como asiento de Libro de Obra: maximo 2 a 3 oraciones cortas, "
+        "lenguaje tecnico seco y directo. PROHIBIDO usar descripciones literarias o de paisaje "
+        "('terreno baldio con vegetacion herbacea espontanea', 'se observa', 'se aprecia', "
+        "'se evidencia', 'parece'). "
+        "Ej. Dia 0: 'Terreno nivelado y delimitado. Sin tareas preliminares ni acopio. "
+        "Apto para inicio de replanteo y excavacion.' "
+        "Ej. Obra avanzada: 'Estructura de H°A° y mamposteria portante completas. "
+        "Revoque grueso interior y exterior ejecutado. Pendiente: cubierta de chapa y contrapisos.'"
     )
     parts = [
         f"Obra: {project_context}", mode, _format_previous_progress(previous_category_progress),

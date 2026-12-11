@@ -1,109 +1,187 @@
 "use client";
 
-import { useState } from "react";
-import { Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Calendar, Check, Pencil, X } from "lucide-react";
+import { MilestoneEditDrawer } from "@/features/projects/milestone-edit-drawer";
 import {
-  formatDateAr,
-  MILESTONE_STATUS_LABELS,
+  formatShortDateEs,
+  MILESTONE_STATUS_META,
   VALIDATION_TYPE_LABELS,
 } from "@/features/projects/status-badges";
-import type { MilestoneItem, MilestoneStatus, MilestoneUpdatePayload } from "@/lib/types";
+import type { MilestoneItem, MilestoneUpdatePayload } from "@/lib/types";
 
 interface MilestoneRowProps {
   milestone: MilestoneItem;
+  stepNumber: number;
   allMilestones: MilestoneItem[];
   busy: boolean;
+  subtle?: boolean;
   onUpdate: (milestoneId: string, payload: MilestoneUpdatePayload) => Promise<void>;
   onDelete: (milestoneId: string) => Promise<void>;
 }
 
-const STATUS_OPTIONS: MilestoneStatus[] = ["pending", "in_progress", "completed"];
-
 export function MilestoneRow({
-  milestone, allMilestones, busy, onUpdate, onDelete,
+  milestone, stepNumber, allMilestones, busy, subtle = false, onUpdate, onDelete,
 }: MilestoneRowProps) {
-  const [targetDay, setTargetDay] = useState(String(milestone.target_day));
+  const [editing, setEditing] = useState(false);
+  const initialPct = Math.round(milestone.progress_percentage ?? (milestone.status === "completed" ? 100 : 0));
+  const [pct, setPct] = useState(initialPct);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const others = allMilestones.filter((m) => m.id !== milestone.id);
 
-  function commitTargetDay() {
-    const parsed = Number(targetDay);
-    if (!Number.isFinite(parsed) || parsed < 1 || parsed === milestone.target_day) {
-      setTargetDay(String(milestone.target_day));
-      return;
-    }
-    void onUpdate(milestone.id, { target_day: parsed });
+  useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
+
+  function commitPct(nextVal: number) {
+    if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
+    const clamped = Number.isFinite(nextVal) ? Math.min(100, Math.max(0, Math.round(nextVal))) : initialPct;
+    setPct(clamped);
+    if (clamped !== initialPct) void onUpdate(milestone.id, { progress_percentage: clamped });
+  }
+
+  function schedulePct(nextVal: number) {
+    const clamped = Number.isFinite(nextVal) ? Math.min(100, Math.max(0, Math.round(nextVal))) : 0;
+    setPct(clamped);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      if (clamped !== initialPct) void onUpdate(milestone.id, { progress_percentage: clamped });
+    }, 350);
   }
 
   return (
-    <tr className="border-t border-slate-100 text-xs text-slate-700 hover:bg-slate-50/70">
-      <td className="px-3 py-3">
-        <p className="font-medium text-[#16273E]">{milestone.name}</p>
-        <span className="text-[11px] text-slate-400">{VALIDATION_TYPE_LABELS[milestone.validation_type]}</span>
-      </td>
-      <td className="px-3 py-3">
-        <input type="number" min={1} max={3650} disabled={busy} value={targetDay}
-          onChange={(e) => setTargetDay(e.target.value)} onBlur={commitTargetDay}
-          className="w-16 rounded border border-slate-300 px-2 py-1 text-xs outline-none focus:border-[#218C90]" />
-      </td>
-      <MilestoneSelectors milestone={milestone} others={others} busy={busy} onUpdate={onUpdate} />
-      <MilestoneDateCells milestone={milestone} busy={busy} onDelete={() => void onDelete(milestone.id)} />
-    </tr>
+    <div className={`rounded-xl border border-[#E7E5E4] p-4 shadow-2xs transition hover:border-stone-300 ${
+      subtle ? "bg-[#FAFAF9]/80" : "bg-white"
+    }`}>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <MilestoneInfoBlock milestone={milestone} stepNumber={stepNumber} busy={busy} onUpdate={onUpdate} />
+        <MilestoneProgressControls
+          milestone={milestone} pct={pct} busy={busy} editing={editing}
+          onDraftPct={schedulePct} onCommitPct={commitPct} onToggleEdit={() => setEditing((v) => !v)}
+        />
+      </div>
+      {editing ? (
+        <MilestoneEditDrawer
+          milestone={milestone} others={others} busy={busy}
+          onUpdate={onUpdate} onDelete={() => void onDelete(milestone.id)}
+        />
+      ) : null}
+    </div>
   );
 }
 
-function MilestoneSelectors({
-  milestone, others, busy, onUpdate,
+function MilestoneInfoBlock({
+  milestone, stepNumber, busy, onUpdate,
 }: {
-  milestone: MilestoneItem; others: MilestoneItem[]; busy: boolean;
+  milestone: MilestoneItem; stepNumber: number; busy: boolean;
   onUpdate: (id: string, p: MilestoneUpdatePayload) => Promise<void>;
 }) {
+  const statusMeta = MILESTONE_STATUS_META[milestone.status];
+  const initialCompleted = (milestone.completed_at ?? milestone.projected_date).slice(0, 10);
+  const [completedDate, setCompletedDate] = useState(initialCompleted);
+
+  const stepStyle =
+    milestone.status === "completed"
+      ? "bg-emerald-100 text-emerald-700"
+      : milestone.status === "in_progress"
+        ? "bg-[#FFF7ED] text-[#C2410C] ring-1 ring-orange-200"
+        : "bg-stone-100 text-stone-500";
+
   return (
-    <>
-      <td className="px-3 py-3">
-        <select disabled={busy} value={milestone.depends_on_milestone_id ?? ""}
-          onChange={(e) => void onUpdate(milestone.id, { depends_on_milestone_id: e.target.value || null })}
-          className="max-w-[180px] rounded border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-[#218C90]">
-          <option value="">Sin dependencia</option>
-          {others.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
-      </td>
-      <td className="px-3 py-3">
-        <select disabled={busy} value={milestone.status}
-          onChange={(e) => void onUpdate(milestone.id, { status: e.target.value as MilestoneStatus })}
-          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-[#218C90]">
-          {STATUS_OPTIONS.map((st) => <option key={st} value={st}>{MILESTONE_STATUS_LABELS[st]}</option>)}
-        </select>
-      </td>
-    </>
+    <div className="flex min-w-0 flex-1 items-start gap-3">
+      <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${stepStyle}`}>
+        {milestone.status === "completed" ? <Check className="h-4 w-4" /> : stepNumber}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h4 className="text-sm font-semibold text-[#1C1917]">{milestone.name}</h4>
+          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusMeta.className}`}>
+            {statusMeta.label}
+          </span>
+          <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-500">
+            {VALIDATION_TYPE_LABELS[milestone.validation_type]}
+          </span>
+          <MilestoneDelayBadge milestone={milestone} />
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-stone-500">
+          <span className="inline-flex items-center gap-1">
+            <Calendar className="h-3 w-3 text-stone-400" />
+            Planificada: <strong className="font-medium text-stone-700">{formatShortDateEs(milestone.planned_date)}</strong>
+          </span>
+          {milestone.status === "completed" ? (
+            <label className="inline-flex items-center gap-1.5">
+              <span>Real:</span>
+              <input
+                type="date" disabled={busy} aria-label={`Fecha real de ${milestone.name}`}
+                value={completedDate}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setCompletedDate(next);
+                  if (next && next !== initialCompleted) void onUpdate(milestone.id, { completed_at: next });
+                }}
+                className="rounded-md border border-emerald-200 bg-emerald-50/50 px-2 py-0.5 text-[11px] font-medium text-emerald-800 outline-none focus:border-[#C2410C]"
+              />
+            </label>
+          ) : (
+            <span>
+              Proyectada: <strong className="font-medium text-[#1C1917]">{formatShortDateEs(milestone.projected_date)}</strong>
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
-function MilestoneDateCells(
-  { milestone, busy, onDelete }: { milestone: MilestoneItem; busy: boolean; onDelete: () => void }
-) {
+function MilestoneDelayBadge({ milestone }: { milestone: MilestoneItem }) {
+  if (milestone.delay_days > 0) {
+    return (
+      <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">
+        Atraso +{milestone.delay_days}d
+      </span>
+    );
+  }
+  if (milestone.inherited_delay_days > 0) {
+    return (
+      <span className="rounded-full border border-stone-200 bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-600">
+        Reprogramado +{milestone.inherited_delay_days}d
+      </span>
+    );
+  }
+  return null;
+}
+
+function MilestoneProgressControls({
+  milestone, pct, busy, editing, onDraftPct, onCommitPct, onToggleEdit,
+}: {
+  milestone: MilestoneItem; pct: number; busy: boolean; editing: boolean;
+  onDraftPct: (v: number) => void; onCommitPct: (v: number) => void; onToggleEdit: () => void;
+}) {
+  const accent = pct >= 100 ? "accent-emerald-600" : "accent-[#C2410C]";
   return (
-    <>
-      <td className="px-3 py-3 whitespace-nowrap">{formatDateAr(milestone.planned_date)}</td>
-      <td className="px-3 py-3 whitespace-nowrap font-medium text-[#16273E]">{formatDateAr(milestone.projected_date)}</td>
-      <td className="px-3 py-3 whitespace-nowrap">
-        {milestone.delay_days > 0 ? (
-          <span className="rounded bg-red-50 px-2 py-0.5 font-medium text-red-700">
-            Atraso +{milestone.delay_days}d
-          </span>
-        ) : milestone.inherited_delay_days > 0 ? (
-          <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
-            Reprogramado (+{milestone.inherited_delay_days}d)
-          </span>
-        ) : (
-          <span className="text-slate-400">En fecha</span>
-        )}
-      </td>
-      <td className="px-3 py-3 text-right">
-        <button type="button" disabled={busy} onClick={onDelete} title="Eliminar hito"
-          className="rounded p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-40">
-          <Trash2 className="h-4 w-4" />
-        </button>
-      </td>
-    </>
+    <div className="flex items-center gap-2.5 pl-11 lg:w-72 lg:shrink-0 lg:justify-end lg:pl-0">
+      <input
+        type="range" min={0} max={100} step={5} disabled={busy} value={pct}
+        aria-label={`Barra de avance de ${milestone.name}`}
+        onChange={(e) => onDraftPct(Number(e.target.value))}
+        className={`h-2 flex-1 cursor-pointer lg:w-28 lg:flex-none ${accent}`}
+      />
+      <div className="flex items-center gap-0.5">
+        <input
+          type="number" min={0} max={100} disabled={busy} value={pct}
+          aria-label={`Porcentaje de avance de ${milestone.name}`}
+          onChange={(e) => onDraftPct(Number(e.target.value))}
+          onBlur={(e) => onCommitPct(Number(e.target.value))}
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          className="w-12 rounded-lg border border-stone-300 bg-white px-1.5 py-1 text-right text-xs font-semibold text-[#1C1917] outline-none focus:border-[#C2410C]"
+        />
+        <span className="text-[11px] font-medium text-stone-500">%</span>
+      </div>
+      <button type="button" onClick={onToggleEdit} title={editing ? "Cerrar edición" : "Editar hito"}
+        className={`rounded-lg border p-1.5 transition ${
+          editing ? "border-[#C2410C] bg-[#FFF7ED] text-[#C2410C]" : "border-[#E7E5E4] text-stone-400 hover:border-stone-300 hover:text-[#1C1917]"
+        }`}>
+        {editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+      </button>
+    </div>
   );
 }

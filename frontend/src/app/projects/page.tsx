@@ -43,12 +43,12 @@ function DashboardHeader({ onNewProject }: { onNewProject: () => void }) {
   return (
     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 className="text-2xl font-semibold text-[#16273E]">Mis Obras</h1>
-        <p className="text-sm text-slate-600">Seguimiento de plazos, hitos constructivos y recetas</p>
+        <h1 className="text-2xl font-semibold tracking-tight text-[#1C1917]">Mis Obras</h1>
+        <p className="text-sm text-stone-500">Seguimiento de plazos, hitos constructivos y recetas</p>
       </div>
       <button
         type="button" onClick={onNewProject}
-        className="inline-flex items-center gap-2 rounded-lg bg-[#218C90] px-4 py-2.5 text-sm font-medium text-white shadow-xs hover:bg-[#1b7477]"
+        className="inline-flex items-center gap-2 rounded-xl bg-[#C2410C] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-[#9A3412]"
       >
         <Plus className="h-4 w-4" /> Nueva obra
       </button>
@@ -63,7 +63,7 @@ function ProjectsListContent(
   if (error) return <p className="rounded-lg bg-red-50 p-4 text-sm text-red-700">{error}</p>;
   if (!projects.length) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-600">
+      <div className="rounded-xl border border-dashed border-stone-300 bg-white p-10 text-center text-sm text-stone-600">
         Todavía no tenés obras registradas. Creá la primera con el botón &ldquo;Nueva obra&rdquo;.
       </div>
     );

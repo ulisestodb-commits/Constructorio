@@ -4,12 +4,7 @@ export type MilestonePhase = "obra_gris" | "terminaciones";
 export type ValidationType = "ai_visual" | "manual_checklist";
 export type ScheduleStatus = "on_track" | "at_risk" | "delayed";
 export type PresetCategory =
-  | "foundations"
-  | "structure"
-  | "masonry"
-  | "roofing"
-  | "subfloors"
-  | "plastering";
+  | "foundations" | "structure" | "masonry" | "roofing" | "subfloors" | "plastering";
 export type PresetUnit = "m2" | "m3" | "ml";
 
 export interface ProjectSummary {
@@ -50,6 +45,7 @@ export interface MilestoneItem {
   validation_type: ValidationType;
   phase: MilestonePhase;
   status: MilestoneStatus;
+  progress_percentage: number;
   completed_at: string | null;
   planned_date: string;
   projected_date: string;
@@ -72,6 +68,8 @@ export interface MilestoneUpdatePayload {
   depends_on_milestone_id?: string | null;
   phase?: MilestonePhase;
   status?: MilestoneStatus;
+  progress_percentage?: number;
+  completed_at?: string | null;
 }
 
 export interface ProjectPresetItem {
@@ -109,12 +107,10 @@ export interface ProjectPresetCreatePayload {
   estimated_quantity: number;
   custom_waste_percentage: number | null;
 }
-
 export interface ProjectPresetUpdatePayload {
   estimated_quantity?: number;
   custom_waste_percentage?: number | null;
 }
-
 export interface ScheduleSummary {
   planned_end_date: string;
   projected_end_date: string;
@@ -142,19 +138,12 @@ export interface PresetItem {
 }
 
 export interface PresetCreatePayload {
-  name: string;
-  category: PresetCategory;
-  unit: PresetUnit;
-  base_consumption_json: Record<string, number>;
-  waste_percentage: number;
+  name: string; category: PresetCategory; unit: PresetUnit;
+  base_consumption_json: Record<string, number>; waste_percentage: number;
 }
-
 export interface PresetUpdatePayload {
-  name?: string;
-  category?: PresetCategory;
-  unit?: PresetUnit;
-  base_consumption_json?: Record<string, number>;
-  waste_percentage?: number;
+  name?: string; category?: PresetCategory; unit?: PresetUnit;
+  base_consumption_json?: Record<string, number>; waste_percentage?: number;
 }
 
 export type AuditStatus = "processing" | "completed" | "failed";
@@ -162,32 +151,39 @@ export type AuditStatus = "processing" | "completed" | "failed";
 export interface CalculatedMaterialBreakdown {
   net_quantity: number;
   gross_quantity: number;
+  consumed_quantity?: number;
+  consumed_percentage?: number;
+  commercial_presentation?: string | null;
 }
-
 export interface SteelBarRequirement {
   total_ml: number;
   commercial_bars_12m: number;
   bar_length_m: number;
 }
-
 export interface MeshPanelRequirement {
   total_m2: number;
   commercial_panels: number;
   panel_area_m2: number;
 }
-
 export interface AuditMaterialsSummary {
   progress_delta_percentage: number;
+  category_progress?: Record<string, number>;
+  category_deltas?: Record<string, number>;
   totals: Record<string, CalculatedMaterialBreakdown>;
   steel_bars_12m: Record<string, SteelBarRequirement>;
   mesh_panels?: Record<string, MeshPanelRequirement>;
 }
-
+export interface AuditUpdatePayload {
+  audit_date?: string;
+  ai_summary?: string;
+  category_progress?: Record<string, number>;
+  milestone_progress_updates?: Record<string, number>;
+}
 export interface AuditItem {
   id: string;
   project_id: string;
   user_id: string;
-  image_url: string;
+  image_url: string | null;
   previous_audit_id: string | null;
   progress_percentage: number | null;
   ai_observations: string | null;

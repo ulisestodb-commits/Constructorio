@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { Camera } from "lucide-react";
 import { AuditCard } from "@/features/audits/audit-card";
 import { AuditUploadCard } from "@/features/audits/audit-upload-card";
-import { listAudits } from "@/features/audits/audits-api";
-import type { AuditItem } from "@/lib/types";
+import type { AuditItem, MilestoneItem } from "@/lib/types";
 
-function sortAuditsChronologically(items: AuditItem[]): AuditItem[] {
+export function sortAuditsChronologically(items: AuditItem[]): AuditItem[] {
   return [...items].sort((a, b) => {
     const da = a.audit_date ?? a.created_at.slice(0, 10);
     const db = b.audit_date ?? b.created_at.slice(0, 10);
@@ -16,43 +15,49 @@ function sortAuditsChronologically(items: AuditItem[]): AuditItem[] {
   });
 }
 
+interface AuditsTabProps {
+  projectId: string;
+  milestones: MilestoneItem[];
+  audits: AuditItem[];
+  onAuditsChange: Dispatch<SetStateAction<AuditItem[]>>;
+  onAuditChanged?: () => Promise<void>;
+}
+
 export function AuditsTab({
   projectId,
+  milestones,
+  audits,
+  onAuditsChange,
   onAuditChanged,
-}: {
-  projectId: string;
-  onAuditChanged?: () => Promise<void>;
-}) {
-  const [audits, setAudits] = useState<AuditItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    listAudits(projectId)
-      .then((items) => { if (active) setAudits(sortAuditsChronologically(items)); })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : "Error al cargar auditorías.");
-      })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [projectId]);
+}: AuditsTabProps) {
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
 
   return (
     <div className="space-y-6">
       <AuditUploadCard
         projectId={projectId}
+        milestones={milestones}
         onUploaded={(created) => {
-          setAudits((prev) => sortAuditsChronologically([...prev, created]));
+          onAuditsChange((prev) => sortAuditsChronologically([...prev, created]));
+          if (created.image_url) setReviewingId(created.id);
           if (onAuditChanged) void onAuditChanged();
         }}
       />
       <AuditsGallery
-        loading={loading}
-        error={error}
         audits={audits}
+        milestones={milestones}
+        reviewingId={reviewingId}
+        onUpdated={(updated) => {
+          onAuditsChange((prev) =>
+            sortAuditsChronologically(prev.map((item) => (item.id === updated.id ? updated : item)))
+          );
+          setReviewingId((curr) => (curr === updated.id ? null : curr));
+          if (onAuditChanged) void onAuditChanged();
+        }}
+        onReviewClosed={(id) => setReviewingId((curr) => (curr === id ? null : curr))}
         onDeleted={(id) => {
-          setAudits((prev) => prev.filter((item) => item.id !== id));
+          onAuditsChange((prev) => prev.filter((item) => item.id !== id));
+          setReviewingId((curr) => (curr === id ? null : curr));
           if (onAuditChanged) void onAuditChanged();
         }}
       />
@@ -61,19 +66,20 @@ export function AuditsTab({
 }
 
 function AuditsGallery({
-  loading, error, audits, onDeleted,
+  audits, milestones, reviewingId, onUpdated, onReviewClosed, onDeleted,
 }: {
-  loading: boolean; error: string | null; audits: AuditItem[]; onDeleted: (id: string) => void;
+  audits: AuditItem[]; milestones: MilestoneItem[]; reviewingId: string | null;
+  onUpdated: (updated: AuditItem) => void;
+  onReviewClosed: (id: string) => void;
+  onDeleted: (id: string) => void;
 }) {
-  if (loading) return <p className="text-sm text-slate-500">Cargando historial de auditorías...</p>;
-  if (error) return <p className="rounded-lg bg-red-50 p-4 text-xs text-red-700">{error}</p>;
   if (!audits.length) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-        <Camera className="mx-auto mb-3 h-8 w-8 text-[#218C90]" />
-        <h3 className="text-sm font-semibold text-[#16273E]">Sin auditorías registradas</h3>
-        <p className="mt-1 text-xs text-slate-500">
-          Cargá la foto del <strong>Día 0</strong> para establecer el estado inicial de la obra.
+      <div className="rounded-xl border border-dashed border-stone-300 bg-white p-10 text-center">
+        <Camera className="mx-auto mb-3 h-8 w-8 text-[#C2410C]" />
+        <h3 className="text-sm font-semibold text-[#1C1917]">Sin auditorías registradas</h3>
+        <p className="mt-1 text-xs text-stone-500">
+          Cargá la foto del <strong>Día 0</strong> o un parte manual para iniciar el historial.
         </p>
       </div>
     );
@@ -81,7 +87,16 @@ function AuditsGallery({
   return (
     <div className="space-y-4">
       {audits.map((audit, idx) => (
-        <AuditCard key={audit.id} audit={audit} index={idx} onDeleted={onDeleted} />
+        <AuditCard
+          key={audit.id}
+          audit={audit}
+          milestones={milestones}
+          index={idx}
+          isNewReview={audit.id === reviewingId}
+          onUpdated={onUpdated}
+          onReviewClosed={() => onReviewClosed(audit.id)}
+          onDeleted={onDeleted}
+        />
       ))}
     </div>
   );

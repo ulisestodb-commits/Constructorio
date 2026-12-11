@@ -4,13 +4,13 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 
 from app.core.config import get_settings
 from app.core.database import get_supabase_client
 from app.core.security import AuthenticatedUser, get_current_user
 from app.features.audits.repository import SupabaseAuditsRepository
-from app.features.audits.schemas import AuditResponse
+from app.features.audits.schemas import AuditResponse, AuditUpdateRequest
 from app.features.audits.service import AuditsService
 from app.integrations.gemini_vision import GeminiVisionClient
 
@@ -36,19 +36,26 @@ def get_audits_service(
 @router.post("", response_model=AuditResponse, status_code=status.HTTP_201_CREATED)
 async def create_audit(
     project_id: UUID,
-    file: Annotated[UploadFile, File(...)],
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[AuditsService, Depends(get_audits_service)],
+    file: Annotated[UploadFile | None, File()] = None,
     audit_date: Annotated[date | None, Form()] = None,
+    ai_summary: Annotated[str | None, Form()] = None,
+    category_progress: Annotated[str | None, Form()] = None,
+    milestone_progress_updates: Annotated[str | None, Form()] = None,
 ) -> AuditResponse:
-    """Upload a site photograph, analyze progress via Gemini Vision, and persist materials."""
-    image_bytes = await file.read()
+    """Create a site audit from an optional photo (AI) or a manual site log entry."""
+    image_bytes = await file.read() if file is not None else None
+    content_type = file.content_type if file is not None else None
     return service.create_audit(
         project_id=project_id,
         user_id=current_user.user_id,
         image_bytes=image_bytes,
-        content_type=file.content_type,
+        content_type=content_type,
         audit_date=audit_date,
+        ai_summary=ai_summary,
+        category_progress_json=category_progress,
+        milestone_progress_json=milestone_progress_updates,
     )
 
 
@@ -62,18 +69,38 @@ async def list_audits(
     return service.list_audits(project_id=project_id, user_id=current_user.user_id)
 
 
+@router.patch("/{audit_id}", response_model=AuditResponse)
+async def update_audit(
+    project_id: UUID,
+    audit_id: UUID,
+    payload: AuditUpdateRequest,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[AuditsService, Depends(get_audits_service)],
+) -> AuditResponse:
+    """Apply architect corrections to an audit and recalculate progress and materials."""
+    return service.update_audit(
+        project_id=project_id,
+        audit_id=audit_id,
+        user_id=current_user.user_id,
+        payload=payload,
+    )
+
+
 @router.get("/{audit_id}/report.pdf")
+@router.get("/{audit_id}/pdf")
 async def download_audit_report_pdf(
     project_id: UUID,
     audit_id: UUID,
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[AuditsService, Depends(get_audits_service)],
+    include_materials: Annotated[bool, Query()] = True,
 ) -> Response:
-    """Generate and return the Spanish PDF progress & materials report for an audit."""
+    """Generate and return the Spanish PDF progress & optional materials report for an audit."""
     pdf_bytes = service.generate_report_pdf(
         project_id=project_id,
         audit_id=audit_id,
         user_id=current_user.user_id,
+        include_materials=include_materials,
     )
     headers = {"Content-Disposition": f'inline; filename="audit-{audit_id}.pdf"'}
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)

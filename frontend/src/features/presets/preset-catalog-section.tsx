@@ -46,13 +46,13 @@ export function PresetCatalogSection({
   }
 
   return (
-    <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+    <section className="space-y-4 rounded-xl border border-[#E7E5E4] bg-white p-5 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-[#16273E]">
+        <h3 className="text-sm font-semibold text-[#1C1917]">
           Catálogo de recetas del estudio ({presets.length})
         </h3>
         <button type="button" disabled={restoring} onClick={() => void handleRestore()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-[#16273E] disabled:opacity-50">
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E5E4] px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-[#1C1917] disabled:opacity-50">
           <RotateCcw className="h-3.5 w-3.5" />
           {restoring ? "Restaurando..." : "Restaurar recetas estándar"}
         </button>
@@ -95,19 +95,19 @@ function CatalogPresetRow({
     <div className="py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div>
-          <span className="font-medium text-[#16273E]">{preset.name}</span>{" "}
-          <span className="rounded bg-[#F4F7F9] px-1.5 py-0.5 text-[11px] text-slate-600">
+          <span className="font-medium text-[#1C1917]">{preset.name}</span>{" "}
+          <span className="rounded bg-[#FAFAF9] px-1.5 py-0.5 text-[11px] text-slate-600">
             {PRESET_UNIT_LABELS[preset.unit]}
           </span>{" "}
           <span className="text-slate-500">Desp. {preset.waste_percentage}%</span>
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={onToggleExpand} title="Ver insumos"
-            className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-[#218C90]">
+            className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-[#C2410C]">
             {expanded ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
           <button type="button" onClick={editing ? onCancelEdit : onStartEdit}
-            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-[#218C90] hover:bg-teal-50">
+            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-[#C2410C] hover:bg-[#FFF7ED]">
             <Pencil className="h-3.5 w-3.5" /> {editing ? "Cerrar" : "Editar"}
           </button>
         </div>
@@ -122,14 +122,14 @@ function CatalogPresetRow({
 
 function PresetMaterialsPreview({ preset }: { preset: PresetItem }) {
   return (
-    <div className="mt-2 rounded-lg bg-[#F4F7F9] px-3 py-2 text-xs text-slate-600">
-      <p className="mb-1 font-semibold text-[#16273E]">
+    <div className="mt-2 rounded-lg bg-[#FAFAF9] px-3 py-2 text-xs text-slate-600">
+      <p className="mb-1 font-semibold text-[#1C1917]">
         Consumo base por cada 1 {PRESET_UNIT_LABELS[preset.unit]}
       </p>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {Object.entries(preset.base_consumption_json).map(([key, qty]) => (
           <span key={key}>
-            {formatMaterialLabel(key)}: <strong className="text-[#16273E]">{qty}</strong>
+            {formatMaterialLabel(key)}: <strong className="text-[#1C1917]">{qty}</strong>
           </span>
         ))}
       </div>
@@ -170,24 +170,24 @@ function EditPresetInlineForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="mt-3 space-y-3 rounded-lg border border-slate-200 bg-[#F4F7F9]/60 p-3">
+    <form onSubmit={handleSubmit} className="mt-3 space-y-3 rounded-lg border border-[#E7E5E4] bg-[#FAFAF9]/60 p-3">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-600">Nombre de la receta</label>
           <input type="text" required minLength={2} value={name} onChange={(e) => setName(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#218C90]" />
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#C2410C]" />
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-600">Desperdicio (%)</label>
           <input type="number" step="0.1" min="0" max="100" required value={waste} onChange={(e) => setWaste(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#218C90]" />
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#C2410C]" />
         </div>
       </div>
       <MaterialDraftList rows={rows} onChange={setRows} />
       {error ? <p className="text-xs text-red-600">{error}</p> : null}
       <div className="flex items-center gap-2">
         <button type="submit" disabled={saving}
-          className="rounded-lg bg-[#16273E] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1f3656] disabled:opacity-60">
+          className="rounded-lg bg-[#1C1917] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1f3656] disabled:opacity-60">
           {saving ? "Guardando..." : "Guardar cambios"}
         </button>
         <button type="button" onClick={onCancel} className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-200">

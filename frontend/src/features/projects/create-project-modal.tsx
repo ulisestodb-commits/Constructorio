@@ -52,9 +52,9 @@ export function CreateProjectModal({ open, onClose, onCreated }: CreateProjectMo
 
 function ModalHeader({ onClose }: { onClose: () => void }) {
   return (
-    <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-      <h2 className="text-lg font-semibold text-[#16273E]">Nueva Obra</h2>
-      <button type="button" onClick={onClose} className="rounded-md p-1 text-slate-400 hover:text-slate-700">
+    <div className="mb-4 flex items-center justify-between border-b border-[#E7E5E4] pb-3">
+      <h2 className="text-lg font-semibold text-[#1C1917]">Nueva Obra</h2>
+      <button type="button" onClick={onClose} className="rounded-md p-1 text-stone-400 hover:text-stone-700">
         <X className="h-5 w-5" />
       </button>
     </div>
@@ -73,21 +73,21 @@ function ModalFormFields(p: ModalFieldsProps) {
   return (
     <form onSubmit={p.onSubmit} className="space-y-4">
       <div>
-        <label className="mb-1 block text-xs font-medium text-slate-700">Nombre de la obra</label>
+        <label className="mb-1 block text-xs font-medium text-stone-700">Nombre de la obra</label>
         <input type="text" required minLength={2} value={p.name} onChange={(e) => p.onName(e.target.value)}
           placeholder="Ej. Casa Nordelta Lote 42"
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#218C90]" />
+          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-[#C2410C]" />
       </div>
       <ProjectNumericInputs totalM2={p.totalM2} startDate={p.startDate} targetDays={p.targetDays}
         onM2={p.onM2} onStart={p.onStart} onDays={p.onDays} />
-      <label className="flex items-center gap-2 rounded-lg bg-[#F4F7F9] p-3 text-xs text-[#16273E]">
-        <input type="checkbox" checked={p.autoPopulate} onChange={(e) => p.onAuto(e.target.checked)} className="h-4 w-4 accent-[#218C90]" />
-        Cargar cronograma estándar de obra húmeda (6 hitos)
+      <label className="flex items-center gap-2 rounded-lg bg-[#FAFAF9] p-3 text-xs text-[#1C1917]">
+        <input type="checkbox" checked={p.autoPopulate} onChange={(e) => p.onAuto(e.target.checked)} className="h-4 w-4 accent-[#C2410C]" />
+        Cargar cronograma estándar de obra (11 hitos)
       </label>
       {p.error ? <p className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">{p.error}</p> : null}
       <div className="flex justify-end gap-2 pt-2">
-        <button type="button" onClick={p.onClose} className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700">Cancelar</button>
-        <button type="submit" disabled={p.submitting} className="rounded-lg bg-[#218C90] px-4 py-2 text-xs font-medium text-white hover:bg-[#1b7477] disabled:opacity-60">
+        <button type="button" onClick={p.onClose} className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-medium text-stone-700">Cancelar</button>
+        <button type="submit" disabled={p.submitting} className="rounded-lg bg-[#C2410C] px-4 py-2 text-xs font-medium text-white hover:bg-[#9A3412] disabled:opacity-60">
           {p.submitting ? "Creando..." : "Crear obra"}
         </button>
       </div>
@@ -102,19 +102,19 @@ function ProjectNumericInputs(p: {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <div>
-        <label className="mb-1 block text-xs font-medium text-slate-700">Superficie (m²)</label>
+        <label className="mb-1 block text-xs font-medium text-stone-700">Superficie (m²)</label>
         <input type="number" step="0.01" min="1" required value={p.totalM2} onChange={(e) => p.onM2(e.target.value)}
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#218C90]" />
+          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-[#C2410C]" />
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium text-slate-700">Fecha de inicio</label>
+        <label className="mb-1 block text-xs font-medium text-stone-700">Fecha de inicio</label>
         <input type="date" required value={p.startDate} onChange={(e) => p.onStart(e.target.value)}
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#218C90]" />
+          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-[#C2410C]" />
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium text-slate-700">Plazo (días)</label>
+        <label className="mb-1 block text-xs font-medium text-stone-700">Plazo (días)</label>
         <input type="number" min="1" max="3650" required value={p.targetDays} onChange={(e) => p.onDays(e.target.value)}
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#218C90]" />
+          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-[#C2410C]" />
       </div>
     </div>
   );

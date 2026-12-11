@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Building2, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-context";
+import { BrandLogoMark } from "@/features/navigation/brand-mark";
 
 export function AppNavbar() {
   const { user, signOut } = useAuth();
@@ -17,53 +18,38 @@ export function AppNavbar() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  if (pathname === "/login") return null;
+  // Hide top navbar on login and inside project workspace (which uses the collapsible sidebar)
+  if (pathname === "/login" || /^\/projects\/[^/]+/.test(pathname)) return null;
   const visibleUser = mounted ? user : null;
 
   return (
-    <header className="border-b border-slate-800 bg-[#16273E] text-white shadow-sm">
+    <header className="border-b border-stone-800 bg-[#1C1917] text-white shadow-xs">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
         <div className="flex items-center gap-6">
-          <NavbarBrand />
+          <Link href="/projects" className="flex items-center gap-2.5 font-semibold tracking-tight">
+            <BrandLogoMark />
+            <span className="text-base text-white">Constructorio</span>
+          </Link>
           {visibleUser ? (
-            <Link href="/projects" className="text-sm font-medium text-slate-200 hover:text-[#2EA3A7]">
+            <Link href="/projects" className="text-sm font-medium text-stone-300 transition hover:text-[#FFF7ED]">
               Mis Obras
             </Link>
           ) : null}
         </div>
         {visibleUser ? (
-          <NavbarUserActions
-            email={visibleUser.email ?? ""}
-            onLogout={async () => { await signOut(); router.replace("/login"); }}
-          />
+          <div className="flex items-center gap-4">
+            <span className="hidden text-xs text-stone-400 sm:inline">{visibleUser.email ?? ""}</span>
+            <button
+              type="button"
+              onClick={async () => { await signOut(); router.replace("/login"); }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-[#292524] px-3 py-1.5 text-xs font-medium text-stone-100 transition hover:border-[#C2410C] hover:text-white"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Cerrar sesión
+            </button>
+          </div>
         ) : null}
       </div>
     </header>
-  );
-}
-
-function NavbarBrand() {
-  return (
-    <Link href="/projects" className="flex items-center gap-2.5 font-semibold tracking-tight">
-      <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[#218C90]">
-        <Building2 className="h-4 w-4 text-white" />
-      </span>
-      <span className="text-base">Constructorio</span>
-    </Link>
-  );
-}
-
-function NavbarUserActions({ email, onLogout }: { email: string; onLogout: () => void }) {
-  return (
-    <div className="flex items-center gap-4">
-      <span className="hidden text-xs text-slate-300 sm:inline">{email}</span>
-      <button
-        type="button" onClick={onLogout}
-        className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-[#2EA3A7] hover:bg-[#1e3554]"
-      >
-        <LogOut className="h-3.5 w-3.5" />
-        Cerrar sesión
-      </button>
-    </div>
   );
 }

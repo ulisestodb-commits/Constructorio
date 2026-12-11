@@ -116,8 +116,7 @@ class SupabaseProjectsRepository:
 
     def list_milestones(self, project_id: UUID) -> list[s.MilestoneRecord]:
         q = self._tbl("milestones").select("*").eq("project_id", str(project_id))  # type: ignore[attr-defined]
-        res = q.order("target_day").execute()
-        return [s.MilestoneRecord.model_validate(row) for row in res.data]
+        return [s.MilestoneRecord.model_validate(r) for r in q.order("target_day").execute().data]
 
     def create_milestone(
         self, project_id: UUID, user_id: str, payload: s.MilestoneCreateRequest
@@ -136,6 +135,8 @@ class SupabaseProjectsRepository:
         updates = payload.model_dump(exclude_unset=True, mode="json")
         if update_completed_at:
             updates["completed_at"] = completed_at.isoformat() if completed_at else None
+        else:
+            updates.pop("completed_at", None)
         res = self._tbl("milestones").update(updates).eq("id", str(milestone_id)).execute()  # type: ignore[attr-defined]
         return s.MilestoneRecord.model_validate(res.data[0])
 
@@ -164,10 +165,8 @@ class SupabaseProjectsRepository:
             if "23505" in str(exc):
                 raise DuplicateProjectPresetError("Preset already assigned.") from exc
             raise
-        joined = preset.model_dump(
-            include={"name", "category", "unit", "base_consumption_json", "waste_percentage"}
-        )
-        return _to_project_preset({**res.data[0], "presets": joined})
+        fields = {"name", "category", "unit", "base_consumption_json", "waste_percentage"}
+        return _to_project_preset({**res.data[0], "presets": preset.model_dump(include=fields)})
 
     def update_project_preset(
         self, project_id: UUID, item_id: UUID, payload: s.ProjectPresetUpdateRequest
@@ -189,6 +188,7 @@ class SupabaseProjectsRepository:
 
     def delete_project_preset(self, project_id: UUID, item_id: UUID) -> bool:
         return self._delete_by_project("project_presets", item_id, project_id)
+
     def get_latest_audit_progress(self, project_id: UUID) -> float | None:
         res = (
             self._tbl("audits").select("progress_percentage")  # type: ignore[attr-defined]

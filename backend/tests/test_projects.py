@@ -59,6 +59,7 @@ class InMemoryProjectsRepository:
         self.milestones: dict[UUID, MilestoneRecord] = {}
         self.presets: dict[UUID, PresetResponse] = {p.id: p for p in (presets or [])}
         self.project_presets: dict[UUID, ProjectPresetResponse] = {}
+        self.latest_audit_progress_by_project: dict[UUID, float] = {}
 
     def list_projects_for_user(self, user_id: str) -> list[ProjectResponse]:
         member_project_ids = {pid for (pid, uid) in self.members if uid == user_id}
@@ -130,6 +131,8 @@ class InMemoryProjectsRepository:
         updates = payload.model_dump(exclude_unset=True)
         if update_completed_at:
             updates["completed_at"] = completed_at
+        else:
+            updates.pop("completed_at", None)
         updated = existing.model_copy(update=updates)
         self.milestones[milestone_id] = updated
         return updated
@@ -209,7 +212,7 @@ class InMemoryProjectsRepository:
         return True
 
     def get_latest_audit_progress(self, project_id: UUID) -> float | None:
-        return None
+        return self.latest_audit_progress_by_project.get(project_id)
 
 
 def _make_jwt(
@@ -271,7 +274,7 @@ def repo_and_client(
 def test_create_project_populates_scaled_default_milestones(
     repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
 ) -> None:
-    """Creating a project scales the 10 turnkey milestones to target_days (180 & 100)."""
+    """Creating a project scales the 11 clean milestones without parentheses to target_days."""
     _, client = repo_and_client
     headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
 
@@ -287,26 +290,28 @@ def test_create_project_populates_scaled_default_milestones(
     )
     assert resp_180.status_code == 201
     milestones_180 = resp_180.json()["milestones"]
-    assert len(milestones_180) == 10
+    assert len(milestones_180) == 11
     assert [m["target_day"] for m in milestones_180] == [
-        22, 47, 68, 86, 97, 108, 126, 148, 166, 180,
+        22, 58, 76, 86, 97, 108, 122, 137, 151, 166, 180,
     ]
     assert [m["name"] for m in milestones_180] == [
-        "Replanteo y cimientos",
-        "Estructura",
-        "Mampostería",
+        "Replanteo y fundaciones",
+        "Estructura y mampostería portante",
         "Cubierta y techos",
-        "Instalaciones y contrapisos",
-        "Revoques y carpetas",
-        "Aberturas y carpintería",
-        "Pisos y revestimientos",
-        "Terminación de instalaciones",
-        "Pintura y entrega final",
+        "Instalaciones ocultas",
+        "Contrapisos y carpetas",
+        "Revoques",
+        "Cielorrasos",
+        "Aberturas",
+        "Pisos y revestimientos cerámicos",
+        "Pintura interior y revestimiento exterior",
+        "Artefactos, griferías y electricidad final",
     ]
+    assert all("(" not in m["name"] and ")" not in m["name"] for m in milestones_180)
     assert milestones_180[0]["depends_on_milestone_id"] is None
     assert [m["phase"] for m in milestones_180[:6]] == ["obra_gris"] * 6
-    assert [m["phase"] for m in milestones_180[6:]] == ["terminaciones"] * 4
-    for idx in range(1, 10):
+    assert [m["phase"] for m in milestones_180[6:]] == ["terminaciones"] * 5
+    for idx in range(1, 11):
         assert milestones_180[idx]["depends_on_milestone_id"] == milestones_180[idx - 1]["id"]
 
     resp_100 = client.post(
@@ -321,7 +326,7 @@ def test_create_project_populates_scaled_default_milestones(
     )
     assert resp_100.status_code == 201
     assert [m["target_day"] for m in resp_100.json()["milestones"]] == [
-        12, 26, 38, 48, 54, 60, 70, 82, 92, 100,
+        12, 32, 42, 48, 54, 60, 68, 76, 84, 92, 100,
     ]
 
     resp_empty = client.post(
@@ -365,13 +370,13 @@ def test_cascading_delay_propagates_to_dependents_and_end_date(
     detail = detail_resp.json()
     by_name = {m["name"]: m for m in detail["milestones"]}
 
-    assert by_name["Replanteo y cimientos"]["delay_days"] == 10
-    assert by_name["Replanteo y cimientos"]["projected_date"] == "2026-01-23"
-    assert by_name["Estructura"]["inherited_delay_days"] == 10
-    assert by_name["Estructura"]["projected_date"] == "2026-02-06"
-    assert by_name["Cubierta y techos"]["projected_date"] == "2026-02-28"
-    assert by_name["Revoques y carpetas"]["projected_date"] == "2026-03-12"
-    assert by_name["Pintura y entrega final"]["projected_date"] == "2026-04-21"
+    assert by_name["Replanteo y fundaciones"]["delay_days"] == 10
+    assert by_name["Replanteo y fundaciones"]["projected_date"] == "2026-01-23"
+    assert by_name["Estructura y mampostería portante"]["inherited_delay_days"] == 10
+    assert by_name["Estructura y mampostería portante"]["projected_date"] == "2026-02-12"
+    assert by_name["Cubierta y techos"]["projected_date"] == "2026-02-22"
+    assert by_name["Revoques"]["projected_date"] == "2026-03-12"
+    assert by_name["Artefactos, griferías y electricidad final"]["projected_date"] == "2026-04-21"
     assert detail["schedule_summary"]["overall_delay_days"] == 10
     assert detail["schedule_summary"]["projected_end_date"] == "2026-04-21"
     assert detail["schedule_summary"]["schedule_status"] == "delayed"
@@ -549,7 +554,8 @@ def test_rbac_milestone_completion_and_project_presets_crud(
     assert done_resp.status_code == 200
     assert done_resp.json()["completed_at"] is not None
     detail_after_done = client.get(f"/api/v1/projects/{pid}", headers=arch_headers).json()
-    assert detail_after_done["global_progress_percentage"] == 12.0
+    # 1 of 6 Obra Gris milestones = 16.667% * 0.6 = 10.0%
+    assert detail_after_done["global_progress_percentage"] == 10.0
 
     bad_preset = client.post(
         f"/api/v1/projects/{pid}/presets",
@@ -639,3 +645,318 @@ def test_update_project_start_date_and_milestone_phase(
     )
     assert custom.status_code == 201
     assert custom.json()["phase"] == "terminaciones"
+
+
+def test_edit_milestone_completed_at_cascades_delay_and_computes_terminaciones_progress(
+    repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
+) -> None:
+    """Editing completed_at recalculates cascaded delays; 5 terminaciones weigh 8% each."""
+    _, client = repo_and_client
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    created = client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={
+            "name": "Casa Fechas Reales",
+            "total_m2": 100.0,
+            "start_date": "2026-01-01",
+            "target_days": 100,
+        },
+    ).json()
+    pid = created["id"]
+    m1 = created["milestones"][0]
+    m7 = created["milestones"][6]
+    m8 = created["milestones"][7]
+
+    # Complete milestone 1 on time (planned_date 2026-01-13)
+    done_resp = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{m1['id']}",
+        headers=headers,
+        json={"status": "completed", "completed_at": "2026-01-13"},
+    )
+    assert done_resp.status_code == 200
+    assert done_resp.json()["completed_at"].startswith("2026-01-13")
+
+    # Edit completed_at to 10 days late (2026-01-23) -> cascades +10 days to dependents
+    late_resp = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{m1['id']}",
+        headers=headers,
+        json={"completed_at": "2026-01-23"},
+    )
+    assert late_resp.status_code == 200
+    assert late_resp.json()["completed_at"].startswith("2026-01-23")
+    detail_late = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-01-15", headers=headers
+    ).json()
+    assert detail_late["milestones"][0]["delay_days"] == 10
+    assert detail_late["milestones"][1]["inherited_delay_days"] == 10
+    assert detail_late["schedule_summary"]["overall_delay_days"] == 10
+    assert detail_late["schedule_summary"]["schedule_status"] == "delayed"
+
+    # Edit completed_at to early completion (2026-01-11) -> 0 delay
+    early_resp = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{m1['id']}",
+        headers=headers,
+        json={"completed_at": "2026-01-11"},
+    )
+    assert early_resp.status_code == 200
+    detail_early = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-01-15", headers=headers
+    ).json()
+    assert detail_early["schedule_summary"]["overall_delay_days"] == 0
+    assert detail_early["schedule_summary"]["schedule_status"] == "on_track"
+
+    # Complete 2 of 5 terminaciones (40% * 0.4 = 16%) + 1 of 6 Obra Gris (10%) = 26.0%
+    assert client.patch(
+        f"/api/v1/projects/{pid}/milestones/{m7['id']}",
+        headers=headers,
+        json={"status": "completed"},
+    ).status_code == 200
+    assert client.patch(
+        f"/api/v1/projects/{pid}/milestones/{m8['id']}",
+        headers=headers,
+        json={"status": "completed"},
+    ).status_code == 200
+    detail_progress = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-01-15", headers=headers
+    ).json()
+    assert detail_progress["global_progress_percentage"] == 26.0
+
+
+def test_milestone_progress_percentage_syncs_status_and_partial_global_progress(
+    repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
+) -> None:
+    """Editing milestone progress_percentage syncs status/completed_at and partial global %."""
+    _, client = repo_and_client
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    created = client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={
+            "name": "Casa Avance Parcial",
+            "total_m2": 100.0,
+            "start_date": "2026-01-01",
+            "target_days": 100,
+        },
+    ).json()
+    pid = created["id"]
+    hidden_inst = created["milestones"][3]  # Instalaciones ocultas (Obra Gris weight 6%)
+    ceilings = created["milestones"][6]     # Cielorrasos (Terminaciones weight 8%)
+    painting = created["milestones"][9]     # Pintura (Terminaciones weight 8%)
+
+    # 1) Partial Obra Gris milestone (50% of 1/6 = 8.333% * 0.6 = 5.0%) -> status in_progress
+    r1 = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{hidden_inst['id']}",
+        headers=headers,
+        json={"progress_percentage": 50},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["progress_percentage"] == 50.0
+    assert r1.json()["status"] == "in_progress"
+    assert r1.json()["completed_at"] is None
+    d1 = client.get(f"/api/v1/projects/{pid}?reference_date=2026-01-10", headers=headers).json()
+    assert d1["global_progress_percentage"] == 5.0
+
+    # 2) Partial Terminaciones milestone (40% of 1/5 = 8% * 0.4 = 3.2%) -> global = 5.0 + 3.2 = 8.2%
+    r2 = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{painting['id']}",
+        headers=headers,
+        json={"progress_percentage": 40},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["status"] == "in_progress"
+    d2 = client.get(f"/api/v1/projects/{pid}?reference_date=2026-01-10", headers=headers).json()
+    assert d2["global_progress_percentage"] == 8.2
+
+    # 3) Setting progress_percentage = 100 -> auto-sets status='completed' and completed_at
+    r3 = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{painting['id']}",
+        headers=headers,
+        json={"progress_percentage": 100},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["status"] == "completed"
+    assert r3.json()["completed_at"] is not None
+    d3 = client.get(f"/api/v1/projects/{pid}?reference_date=2026-01-10", headers=headers).json()
+    assert d3["global_progress_percentage"] == 13.0
+
+    # 4) Setting progress_percentage = 0 -> auto-sets status='pending' and clears completed_at
+    r4 = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{painting['id']}",
+        headers=headers,
+        json={"progress_percentage": 0},
+    )
+    assert r4.status_code == 200
+    assert r4.json()["status"] == "pending"
+    assert r4.json()["completed_at"] is None
+
+    # 5) Reverse sync: status='completed' sets progress=100; status='pending' sets progress=0
+    r5 = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{ceilings['id']}",
+        headers=headers,
+        json={"status": "completed"},
+    )
+    assert r5.status_code == 200
+    assert r5.json()["progress_percentage"] == 100.0
+    r6 = client.patch(
+        f"/api/v1/projects/{pid}/milestones/{ceilings['id']}",
+        headers=headers,
+        json={"status": "pending"},
+    )
+    assert r6.status_code == 200
+    assert r6.json()["progress_percentage"] == 0.0
+
+
+def test_delay_absorption_resets_inherited_delay_and_restores_on_track(
+    repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
+) -> None:
+    """When milestone 2 closes on time after a +2d delay in milestone 1, schedule is on_track."""
+    _, client = repo_and_client
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    created = client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={
+            "name": "Casa Absorción",
+            "total_m2": 110.0,
+            "start_date": "2026-01-01",
+            "target_days": 100,
+        },
+    ).json()
+    pid = created["id"]
+    m1 = created["milestones"][0]  # target_day=12 -> planned 2026-01-13
+    m2 = created["milestones"][1]  # target_day=32 -> planned 2026-02-02
+
+    # 1) Milestone 1 finishes +2 days late (2026-01-15) -> active frontier is at_risk (+2d)
+    assert client.patch(
+        f"/api/v1/projects/{pid}/milestones/{m1['id']}",
+        headers=headers,
+        json={"status": "completed", "completed_at": "2026-01-15"},
+    ).status_code == 200
+    at_risk = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-01-20", headers=headers
+    ).json()
+    assert at_risk["milestones"][0]["delay_days"] == 2
+    assert at_risk["milestones"][1]["inherited_delay_days"] == 2
+    assert at_risk["schedule_summary"]["overall_delay_days"] == 2
+    assert at_risk["schedule_summary"]["schedule_status"] == "at_risk"
+
+    # 2) Milestone 2 recovers time and closes on its original planned date (2026-02-02)
+    assert client.patch(
+        f"/api/v1/projects/{pid}/milestones/{m2['id']}",
+        headers=headers,
+        json={"status": "completed", "completed_at": "2026-02-02"},
+    ).status_code == 200
+    absorbed = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-02-05", headers=headers
+    ).json()
+    # Historical delay remains visible on Milestone 1
+    assert absorbed["milestones"][0]["delay_days"] == 2
+    # Inherited delay is absorbed on Milestone 2 and subsequent Milestone 3
+    assert absorbed["milestones"][1]["delay_days"] == 0
+    assert absorbed["milestones"][1]["inherited_delay_days"] == 0
+    assert absorbed["milestones"][2]["inherited_delay_days"] == 0
+    assert absorbed["milestones"][2]["projected_date"] == "2026-02-12"
+    # Global schedule returns automatically to on_track with 0 accumulated delay
+    assert absorbed["schedule_summary"]["overall_delay_days"] == 0
+    assert absorbed["schedule_summary"]["schedule_status"] == "on_track"
+    assert (
+        absorbed["schedule_summary"]["projected_end_date"]
+        == absorbed["schedule_summary"]["planned_end_date"]
+    )
+
+    # 3) If active Milestone 3 becomes overdue (2026-02-15 = +3d), global status turns at_risk
+    overdue = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-02-15", headers=headers
+    ).json()
+    assert overdue["schedule_summary"]["overall_delay_days"] == 3
+    assert overdue["schedule_summary"]["schedule_status"] == "at_risk"
+
+
+def test_lowering_obra_gris_reduces_global_progress_and_projects_consumed_commercial_units(
+    repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
+) -> None:
+    """Manual Obra Gris reductions drop global % (60/40) and project consumed + commercial packs."""
+    repo, client = repo_and_client
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    foundation_preset = PresetResponse(
+        id=uuid4(),
+        user_id=None,
+        name="Platea test",
+        category="foundations",
+        unit="m2",
+        base_consumption_json={
+            "arena_m3": 0.1,
+            "cemento_bolsas_25kg": 2.0,
+            "alambre_negro_kg": 0.2,
+            "acero_10mm_ml": 1.0,
+        },
+        waste_percentage=5.0,
+        is_default=True,
+    )
+    repo.presets[foundation_preset.id] = foundation_preset
+
+    created = client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={
+            "name": "Casa 60/40",
+            "total_m2": 100.0,
+            "start_date": "2026-01-01",
+            "target_days": 100,
+        },
+    ).json()
+    pid = created["id"]
+    milestones = created["milestones"]
+
+    # Simulate stale historical audit at 60% while only 2 of 6 Obra Gris milestones are at 100%
+    repo.latest_audit_progress_by_project[UUID(pid)] = 60.0
+    for idx in range(6):
+        assert client.patch(
+            f"/api/v1/projects/{pid}/milestones/{milestones[idx]['id']}",
+            headers=headers,
+            json={"progress_percentage": 100},
+        ).status_code == 200
+    full_grey = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-01-05", headers=headers
+    ).json()
+    assert full_grey["global_progress_percentage"] == 60.0
+
+    # Architect manually lowers 4 of 6 Obra Gris milestones to 0% -> Obra Gris avg = 33.33% -> 20.0%
+    for idx in range(2, 6):
+        assert client.patch(
+            f"/api/v1/projects/{pid}/milestones/{milestones[idx]['id']}",
+            headers=headers,
+            json={"progress_percentage": 0},
+        ).status_code == 200
+    # And lowers Milestone 1 (foundations) to 50% -> Obra Gris avg = 150/6 = 25.0% -> 15.0%
+    assert client.patch(
+        f"/api/v1/projects/{pid}/milestones/{milestones[0]['id']}",
+        headers=headers,
+        json={"progress_percentage": 50},
+    ).status_code == 200
+
+    assert client.post(
+        f"/api/v1/projects/{pid}/presets",
+        headers=headers,
+        json={"preset_id": str(foundation_preset.id), "estimated_quantity": 100.0},
+    ).status_code == 201
+
+    detail = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-01-05", headers=headers
+    ).json()
+    assert detail["global_progress_percentage"] == 15.0
+
+    totals = detail["projected_materials"]["totals"]
+    # Arena: 100 * 0.1 * 1.05 = 10.5 m3 -> ceil(10.5) = 11 bolsones; consumed at 50% = 5.25 m3
+    assert totals["arena_m3"]["gross_quantity"] == 10.5
+    assert totals["arena_m3"]["consumed_quantity"] == 5.25
+    assert totals["arena_m3"]["consumed_percentage"] == 50.0
+    assert totals["arena_m3"]["commercial_presentation"] == "11 bolsones (1 m³)"
+    # Cemento: 100 * 2.0 * 1.05 = 210 bags -> ceil(210 / 56) = 4 pallets; consumed at 50% = 105
+    assert totals["cemento_bolsas_25kg"]["consumed_quantity"] == 105.0
+    assert totals["cemento_bolsas_25kg"]["commercial_presentation"] == "4 pallets (56 bolsas)"
+    # Acero: 100 * 1.0 * 1.05 = 105 ml -> ceil(105 / 12) = 9 barras (12 m)
+    assert totals["acero_10mm_ml"]["commercial_presentation"] == "9 barras (12 m)"
+    # Alambre: 100 * 0.2 * 1.05 = 21 kg (< 25 kg rollo) -> "21 kg (< 1 rollo)"
+    assert totals["alambre_negro_kg"]["commercial_presentation"] == "21 kg (< 1 rollo)"

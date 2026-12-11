@@ -127,11 +127,11 @@ function PresetsSubTabBar({
     { key: "catalog", label: `Catálogo del estudio (${catalogCount})` },
   ];
   return (
-    <div className="inline-flex rounded-lg border border-slate-200 bg-[#F4F7F9] p-1">
+    <div className="inline-flex rounded-lg border border-[#E7E5E4] bg-[#FAFAF9] p-1">
       {items.map((item) => (
         <button key={item.key} type="button" onClick={() => onSelect(item.key)}
           className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-            active === item.key ? "bg-white text-[#16273E] shadow-xs" : "text-slate-600 hover:text-[#16273E]"
+            active === item.key ? "bg-white text-[#1C1917] shadow-xs" : "text-slate-600 hover:text-[#1C1917]"
           }`}>
           {item.label}
         </button>
@@ -146,7 +146,7 @@ function CustomPresetToggle(
   return (
     <>
       <div className="flex justify-end">
-        <button type="button" onClick={onToggle} className="text-xs font-medium text-[#218C90] hover:underline">
+        <button type="button" onClick={onToggle} className="text-xs font-medium text-[#C2410C] hover:underline">
           {show ? "Ocultar formulario" : "+ Crear receta personalizada"}
         </button>
       </div>
@@ -170,9 +170,9 @@ function AssignedPresetsTable({
     );
   }
   return (
-    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
+    <div className="overflow-x-auto rounded-xl border border-[#E7E5E4] bg-white shadow-xs">
       <table className="w-full min-w-[680px] text-left">
-        <thead className="bg-[#F4F7F9] text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        <thead className="bg-[#FAFAF9] text-[11px] font-semibold uppercase tracking-wide text-slate-500">
           <tr>
             <th className="px-3 py-3">Receta</th><th className="px-3 py-3">Categoría</th>
             <th className="px-3 py-3">Cantidad</th><th className="px-3 py-3">Desperdicio</th>

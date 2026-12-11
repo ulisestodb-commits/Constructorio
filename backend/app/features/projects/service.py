@@ -1,7 +1,7 @@
 """Business logic service for projects, milestone schedule propagation, and preset links."""
 
 import logging
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import NoReturn
 from uuid import UUID
 
@@ -9,10 +9,8 @@ from fastapi import HTTPException, status
 
 from app.features.projects import schemas as s
 from app.features.projects.default_milestones import build_default_milestones
-from app.features.projects.repository import (
-    DuplicateProjectPresetError,
-    ProjectsRepository,
-)
+from app.features.projects.materials_projection import resolve_milestone_progress_sync
+from app.features.projects.repository import DuplicateProjectPresetError, ProjectsRepository
 from app.features.projects.schedule_calculator import (
     calculate_project_schedule,
     validate_no_dependency_cycle,
@@ -88,8 +86,13 @@ class ProjectsService:
             _abort(status.HTTP_404_NOT_FOUND, "Milestone not found.")
         if "depends_on_milestone_id" in payload.model_fields_set:
             self._validate_parent(milestones, milestone_id, payload.depends_on_milestone_id)
-        completed_at, set_completed = self._resolve_completed_at(target, payload)
-        updated = self._repo.update_milestone(milestone_id, payload, completed_at, set_completed)
+        next_status, next_pct, completed_at, set_completed = resolve_milestone_progress_sync(
+            target.status, target.progress_percentage, target.completed_at,
+            payload.status, payload.progress_percentage, payload.completed_at,
+            "completed_at" in payload.model_fields_set,
+        )
+        synced = self._merge_sync_fields(payload, next_status, next_pct)
+        updated = self._repo.update_milestone(milestone_id, synced, completed_at, set_completed)
         merged = [updated if m.id == milestone_id else m for m in milestones]
         detail = self._build_detail(project, merged, [])
         return next(m for m in detail.milestones if m.id == milestone_id)
@@ -173,12 +176,15 @@ class ProjectsService:
         validate_no_dependency_cycle(milestones, milestone_id, parent_id)
 
     @staticmethod
-    def _resolve_completed_at(
-        target: s.MilestoneRecord, payload: s.MilestoneUpdateRequest
-    ) -> tuple[datetime | None, bool]:
-        if payload.status == "completed":
-            return (target.completed_at or datetime.now(tz=UTC), True)
-        return (None, True) if payload.status is not None else (None, False)
+    def _merge_sync_fields(
+        payload: s.MilestoneUpdateRequest, next_status: str | None, next_pct: float | None
+    ) -> s.MilestoneUpdateRequest:
+        data = payload.model_dump(exclude_unset=True)
+        if next_status is not None:
+            data["status"] = next_status
+        if next_pct is not None:
+            data["progress_percentage"] = next_pct
+        return s.MilestoneUpdateRequest.model_validate(data)
 
     @staticmethod
     def _build_detail(

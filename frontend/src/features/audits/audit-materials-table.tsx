@@ -9,7 +9,7 @@ export function AuditMaterialsTable({ materials }: { materials: AuditMaterialsSu
   const entries = Object.entries(materials.totals);
   if (!entries.length) {
     return (
-      <p className="rounded-lg bg-[#F4F7F9] px-3 py-2 text-xs text-slate-500">
+      <p className="rounded-lg bg-[#FAFAF9] px-3 py-2 text-xs text-stone-500">
         Sin consumo teórico justificado en esta auditoría (avance delta {materials.progress_delta_percentage}%).
       </p>
     );
@@ -17,10 +17,10 @@ export function AuditMaterialsTable({ materials }: { materials: AuditMaterialsSu
 
   return (
     <div className="space-y-2">
-      <p className="text-xs font-medium text-slate-600">
+      <p className="text-xs font-medium text-stone-600">
         Materiales teóricos justificados (avance del intervalo: +{materials.progress_delta_percentage}%)
       </p>
-      <div className="overflow-x-auto rounded-lg border border-slate-200">
+      <div className="overflow-x-auto rounded-lg border border-[#E7E5E4]">
         <table className="w-full text-left text-xs">
           <MaterialsTableHead />
           <tbody>
@@ -43,7 +43,7 @@ export function AuditMaterialsTable({ materials }: { materials: AuditMaterialsSu
 
 function MaterialsTableHead() {
   return (
-    <thead className="bg-[#F4F7F9] text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+    <thead className="bg-[#FAFAF9] text-[11px] font-semibold uppercase tracking-wide text-stone-500">
       <tr>
         <th className="px-3 py-2">Insumo</th>
         <th className="px-3 py-2 text-right">Neto</th>
@@ -61,21 +61,21 @@ function MaterialRow({
   steel?: SteelBarRequirement; mesh?: MeshPanelRequirement;
 }) {
   return (
-    <tr className="border-t border-slate-100 text-slate-700">
-      <td className="px-3 py-2 font-medium text-[#16273E]">{label}</td>
+    <tr className="border-t border-stone-100 text-stone-700">
+      <td className="px-3 py-2 font-medium text-[#1C1917]">{label}</td>
       <td className="px-3 py-2 text-right">{net}</td>
-      <td className="px-3 py-2 text-right font-medium text-[#16273E]">{gross}</td>
+      <td className="px-3 py-2 text-right font-medium text-[#1C1917]">{gross}</td>
       <td className="px-3 py-2 text-right">
         {steel ? (
-          <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-semibold text-[#218C90]">
+          <span className="rounded-full bg-[#FFF7ED] px-2.5 py-0.5 font-semibold text-[#C2410C]">
             {steel.commercial_bars_12m} barras de {steel.bar_length_m} m
           </span>
         ) : mesh ? (
-          <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-semibold text-[#218C90]">
+          <span className="rounded-full bg-[#FFF7ED] px-2.5 py-0.5 font-semibold text-[#C2410C]">
             {mesh.commercial_panels} paneles (2,40x6m)
           </span>
         ) : (
-          <span className="text-slate-400">-</span>
+          <span className="text-stone-400">-</span>
         )}
       </td>
     </tr>

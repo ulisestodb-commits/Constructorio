@@ -1,6 +1,7 @@
 """Per-category progress delta calculation, monotonicity, and material rounding."""
 
 import math
+from datetime import date
 
 from app.features.audits import schemas as s
 from app.features.presets import schemas as ps
@@ -139,3 +140,54 @@ def calculate_justified_materials(
         steel_bars_12m=_build_steel_bars(steel_ml),
         mesh_panels=_build_mesh_panels(mesh_m2),
     )
+
+
+def find_previous_completed_audit(
+    audits: list[s.AuditResponse], target: s.AuditResponse, target_date: date
+) -> s.AuditResponse | None:
+    """Return the latest completed audit chronologically preceding target at target_date."""
+    candidates = [
+        a for a in audits
+        if a.status == "completed" and a.id != target.id
+        and ((a.audit_date or a.created_at.date()), a.created_at)
+        < (target_date, target.created_at)
+    ]
+    candidates.sort(key=lambda a: (a.audit_date or a.created_at.date(), a.created_at))
+    return candidates[-1] if candidates else None
+
+
+def build_audit_update_record(
+    audit: s.AuditResponse,
+    payload: s.AuditUpdateRequest,
+    previous: s.AuditResponse | None,
+    recipes: list[s.ProjectPresetRecipe],
+) -> tuple[s.AuditUpdateRecord, dict[str, float]]:
+    """Recalculate progress and material deltas after an architect edits an audit."""
+    target_date = payload.audit_date or audit.audit_date or audit.created_at.date()
+    merged = normalize_category_progress(audit.calculated_materials_json.category_progress)
+    if payload.category_progress is not None:
+        merged.update(payload.category_progress)
+    prev_cats = previous.calculated_materials_json.category_progress if previous else None
+    prev_global = (
+        previous.progress_percentage
+        if previous and previous.progress_percentage is not None
+        else 0.0
+    )
+    global_pct = calculate_obra_gris_progress(merged)
+    materials = calculate_justified_materials(
+        recipes, prev_global, global_pct,
+        previous_category_progress=prev_cats, new_category_progress=merged,
+    )
+    observations = (
+        payload.ai_summary.strip()
+        if payload.ai_summary is not None
+        else (audit.ai_observations or "")
+    )
+    record = s.AuditUpdateRecord(
+        audit_date=target_date,
+        previous_audit_id=previous.id if previous else None,
+        progress_percentage=global_pct,
+        ai_observations=observations,
+        calculated_materials_json=materials,
+    )
+    return record, merged

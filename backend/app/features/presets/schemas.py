@@ -81,10 +81,13 @@ class PresetResponse(PresetBase):
 
 
 class CalculatedMaterialBreakdown(BaseModel):
-    """Net and waste-adjusted material quantities."""
+    """Net, waste-adjusted, consumed, and commercial corralón quantities."""
 
     net_quantity: NonNegativeFloat
     gross_quantity: NonNegativeFloat
+    consumed_quantity: NonNegativeFloat = 0.0
+    consumed_percentage: float = Field(default=0.0, ge=0, le=100)
+    commercial_presentation: str | None = None
 
 
 class SteelBarRequirement(BaseModel):

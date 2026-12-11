@@ -125,23 +125,41 @@ def _project_milestone_recursive(
     planned_date = start_date + timedelta(days=milestone.target_day)
     own_delay = _compute_own_delay_days(milestone, planned_date, ref_date)
     parent_id = milestone.depends_on_milestone_id
-    inherited = (
+    raw_inherited = (
         _project_milestone_recursive(parent_id, by_id, dates, cache, visiting).effective_delay_days
         if parent_id is not None and parent_id in by_id
         else 0
     )
-    effective = own_delay if milestone.status == "completed" else max(own_delay, inherited)
+    if milestone.status == "completed":
+        effective, inherited = own_delay, (0 if own_delay == 0 else raw_inherited)
+    else:
+        effective, inherited = max(own_delay, raw_inherited), raw_inherited
     visiting.remove(milestone_id)
     projection = MilestoneScheduleProjection(
-        milestone_id=milestone_id,
-        planned_date=planned_date,
+        milestone_id=milestone_id, planned_date=planned_date,
         projected_date=planned_date + timedelta(days=effective),
-        delay_days=own_delay,
-        inherited_delay_days=inherited,
-        effective_delay_days=effective,
+        delay_days=own_delay, inherited_delay_days=inherited, effective_delay_days=effective,
     )
     cache[milestone_id] = projection
     return projection
+
+
+def _compute_active_frontier_delay(
+    milestones: Sequence[MilestoneScheduleInput],
+    projections: dict[UUID, MilestoneScheduleProjection],
+) -> int:
+    """Compute current net delay from active milestones and terminal completed ones."""
+    superseded_ids = {
+        m.depends_on_milestone_id
+        for m in milestones
+        if m.status == "completed" and m.depends_on_milestone_id is not None
+    }
+    frontier = [
+        projections[m.id].effective_delay_days
+        for m in milestones
+        if m.status != "completed" or m.id not in superseded_ids
+    ]
+    return max(frontier, default=0)
 
 
 def calculate_project_schedule(
@@ -159,10 +177,7 @@ def calculate_project_schedule(
         _project_milestone_recursive(milestone.id, by_id, (start_date, ref_date), cache, visiting)
 
     planned_end_date = start_date + timedelta(days=target_days)
-    overall_delay_days = max(
-        (proj.effective_delay_days for proj in cache.values()),
-        default=0,
-    )
+    overall_delay_days = _compute_active_frontier_delay(milestones, cache)
     projected_end_date = planned_end_date + timedelta(days=overall_delay_days)
 
     return ProjectScheduleSummary(

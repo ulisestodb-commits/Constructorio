@@ -24,6 +24,7 @@ class PdfProjectInput(Protocol):
 class PdfAuditInput(Protocol):
     """Minimal audit payload required to render progress, observations, and materials."""
 
+    image_url: str | None
     progress_percentage: float | None
     ai_observations: str | None
     calculated_materials_json: object
@@ -71,6 +72,8 @@ def _render_header_and_schedule(
         f"Estado del cronograma: {status_label} (atraso: {schedule.overall_delay_days} días)",
         f"Fecha estimada de finalización: {schedule.projected_end_date.strftime('%d/%m/%Y')}",
     ]
+    if not audit.image_url:
+        rows.append("Modalidad: Parte manual sin fotografía")
     for line in rows:
         _next_line_cell(pdf, 0, 7, line)
     pdf.ln(3)
@@ -150,12 +153,14 @@ def generate_audit_report_pdf(
     project: PdfProjectInput,
     audit: PdfAuditInput,
     schedule_summary: PdfScheduleInput,
+    include_materials: bool = True,
 ) -> bytes:
-    """Generate a Spanish PDF progress & materials report for the given site audit."""
+    """Generate a Spanish PDF progress & optional materials report for the given site audit."""
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     _render_header_and_schedule(pdf, project, audit, schedule_summary)
     _render_progress_and_observations(pdf, audit)
-    _render_materials_table(pdf, audit.calculated_materials_json)
+    if include_materials:
+        _render_materials_table(pdf, audit.calculated_materials_json)
     return bytes(pdf.output())

@@ -1,5 +1,8 @@
 """Unit and API tests for site audits, image validation, quotas, materials, and PDFs."""
 
+import json
+import re
+import zlib
 from collections.abc import Generator
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -17,6 +20,7 @@ from app.features.audits.router import get_audits_service
 from app.features.audits.schemas import (
     AuditCreateRecord,
     AuditResponse,
+    AuditUpdateRecord,
     ProjectPresetRecipe,
 )
 from app.features.audits.service import (
@@ -27,6 +31,7 @@ from app.features.audits.service import (
 )
 from app.features.presets.schemas import PresetBase
 from app.features.projects.default_milestones import build_default_milestones
+from app.features.projects.materials_projection import calculate_global_progress
 from app.features.projects.schemas import (
     MilestoneRecord,
     MilestoneStatus,
@@ -37,6 +42,7 @@ from app.integrations.gemini_vision import (
     GeminiVisionClient,
     VisionAnalysisError,
     VisionAnalysisResult,
+    _build_engineering_prompt,
     _GeminiVisionResponse,
 )
 from app.main import app
@@ -168,6 +174,20 @@ class InMemoryAuditsRepository:
         self.audits[created.id] = created
         return created
 
+    def update_audit(
+        self, project_id: UUID, audit_id: UUID, record: AuditUpdateRecord
+    ) -> AuditResponse | None:
+        existing = self.audits.get(audit_id)
+        if existing is None or existing.project_id != project_id:
+            return None
+        updated = AuditResponse.model_validate({
+            **existing.model_dump(),
+            **record.model_dump(),
+            "updated_at": datetime.now(tz=UTC),
+        })
+        self.audits[audit_id] = updated
+        return updated
+
     def delete_audit(self, project_id: UUID, audit_id: UUID) -> bool:
         target = self.audits.get(audit_id)
         if target is None or target.project_id != project_id:
@@ -176,13 +196,21 @@ class InMemoryAuditsRepository:
         return True
 
     def update_milestone_status(
-        self, milestone_id: UUID, status_value: MilestoneStatus, completed_at: datetime | None
+        self,
+        milestone_id: UUID,
+        status_value: MilestoneStatus,
+        completed_at: datetime | None,
+        progress_percentage: float | None = None,
     ) -> MilestoneRecord:
         for idx, item in enumerate(self.milestones):
             if item.id == milestone_id:
-                updated = item.model_copy(
-                    update={"status": status_value, "completed_at": completed_at}
-                )
+                updates: dict[str, object] = {
+                    "status": status_value,
+                    "completed_at": completed_at,
+                }
+                if progress_percentage is not None:
+                    updates["progress_percentage"] = round(progress_percentage, 2)
+                updated = item.model_copy(update=updates)
                 self.milestones[idx] = updated
                 return updated
         raise AssertionError(f"Milestone {milestone_id} not found")
@@ -764,7 +792,7 @@ def test_monotonicity_prevents_occlusion_regression_and_passes_memory() -> None:
 
 
 def test_audit_syncs_milestones_with_historical_audit_date_and_respects_manual() -> None:
-    """Audit >=90% completes milestone with audit_date; 10-89% sets in_progress; manual stays."""
+    """Audit maps 6 Obra Gris categories to milestones 1,2,3,5,6 and respects manual dates."""
     project_id = uuid4()
     project = ProjectResponse(
         id=project_id,
@@ -779,7 +807,7 @@ def test_audit_syncs_milestones_with_historical_audit_date_and_respects_manual()
     manual_date = datetime(2026, 3, 18, 12, 0, tzinfo=UTC)
     specs = build_default_milestones(100)
     for idx, spec in enumerate(specs):
-        # Mark milestone 3 (masonry, idx=2) manually completed beforehand
+        # Mark milestone 3 (Cubierta y techos, idx=2) manually completed beforehand
         is_manual_done = idx == 2
         repo.milestones.append(MilestoneRecord(
             id=uuid4(),
@@ -795,10 +823,17 @@ def test_audit_syncs_milestones_with_historical_audit_date_and_respects_manual()
 
     vision = FakeVisionAnalyzer([
         VisionAnalysisResult(
-            progress_percentage=20.0,
-            category_progress={"foundations": 100.0, "structure": 45.0, "masonry": 100.0},
-            completed_tasks=["Cimientos 100%", "Columnas 45%"],
-            ai_observations="Fundaciones completas. Estructura al 45%.",
+            progress_percentage=30.0,
+            category_progress={
+                "foundations": 100.0,
+                "structure": 100.0,
+                "masonry": 45.0,
+                "roofing": 100.0,
+                "subfloors": 95.0,
+                "plastering": 30.0,
+            },
+            completed_tasks=["Fundaciones 100%", "Estructura 100%", "Mampostería 45%"],
+            ai_observations="Fundaciones completas. Estructura lista; mampostería al 45%.",
         ),
     ])
     service = AuditsService(repository=repo, vision_client=vision)
@@ -808,10 +843,330 @@ def test_audit_syncs_milestones_with_historical_audit_date_and_respects_manual()
     )
 
     assert repo.milestones[0].status == "completed"
+    assert repo.milestones[0].progress_percentage == 100.0
     assert repo.milestones[0].completed_at is not None
     assert repo.milestones[0].completed_at.date() == historical_date
+    # structure=100 & masonry=45 -> combined milestone stays in_progress with avg 72.5%
     assert repo.milestones[1].status == "in_progress"
+    assert repo.milestones[1].progress_percentage == 72.5
     assert repo.milestones[1].completed_at is None
-    # Manual completion date on masonry must NOT be overwritten
+    # Manual completion date on roofing (idx=2) must NOT be overwritten
     assert repo.milestones[2].status == "completed"
     assert repo.milestones[2].completed_at == manual_date
+    # Instalaciones ocultas (idx=3) is manual_checklist and must remain untouched
+    assert repo.milestones[3].status == "pending"
+    assert repo.milestones[3].progress_percentage == 0.0
+    # Contrapisos y carpetas (idx=4) >=90% -> completed
+    assert repo.milestones[4].status == "completed"
+    assert repo.milestones[4].progress_percentage == 100.0
+    assert repo.milestones[4].completed_at is not None
+    assert repo.milestones[4].completed_at.date() == historical_date
+    # Revoques (idx=5) = 30% -> in_progress with 30.0%
+    assert repo.milestones[5].status == "in_progress"
+    assert repo.milestones[5].progress_percentage == 30.0
+
+
+def _extract_pdf_text_bytes(pdf_bytes: bytes) -> bytes:
+    """Decompress FlateDecode streams inside a generated fpdf2 document for text assertions."""
+    chunks: list[bytes] = []
+    for raw_stream in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.S):
+        try:
+            chunks.append(zlib.decompress(raw_stream))
+        except zlib.error:
+            chunks.append(raw_stream)
+    return b"\n".join(chunks)
+
+
+def test_patch_audit_recalculates_progress_materials_resyncs_and_sets_baseline(
+    audit_env: tuple[InMemoryAuditsRepository, FakeVisionAnalyzer, TestClient, UUID],
+) -> None:
+    """PATCH audit edits summary/date/categories, recalculates deltas, and resyncs milestones."""
+    repo, vision, client, pid = audit_env
+    arch_headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    builder_headers = {"Authorization": f"Bearer {_make_jwt(BUILDER_ID)}"}
+    for spec in build_default_milestones(180):
+        repo.milestones.append(MilestoneRecord(
+            id=uuid4(),
+            project_id=pid,
+            user_id=UUID(ARCHITECT_ID),
+            name=spec.name,
+            target_day=spec.target_day,
+            validation_type=spec.validation_type,
+            phase=spec.phase,
+            status="pending",
+        ))
+
+    vision.responses = [
+        VisionAnalysisResult(
+            progress_percentage=38.0,
+            category_progress={
+                "foundations": 100.0,
+                "structure": 100.0,
+                "masonry": 100.0,
+            },
+            ai_observations="Detección inicial sobrestimada por IA.",
+        ),
+        VisionAnalysisResult(
+            progress_percentage=35.0,
+            category_progress={
+                "foundations": 100.0,
+                "structure": 80.0,
+                "masonry": 90.0,
+            },
+            ai_observations="Estructura y mampostería avanzadas.",
+        ),
+    ]
+
+    first = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=arch_headers,
+        data={"audit_date": "2026-03-10"},
+        files={"file": ("day0.jpg", b"img-day0", "image/jpeg")},
+    )
+    assert first.status_code == 201
+    audit1_id = first.json()["id"]
+    assert repo.milestones[0].status == "completed"
+    assert repo.milestones[1].status == "completed"
+
+    # Builder cannot PATCH
+    forbidden = client.patch(
+        f"/api/v1/projects/{pid}/audits/{audit1_id}",
+        headers=builder_headers,
+        json={"ai_summary": "Sin permiso"},
+    )
+    assert forbidden.status_code == 403
+
+    # Architect corrects hallucinated structure/masonry down to 40%/0% and updates date & text
+    patched = client.patch(
+        f"/api/v1/projects/{pid}/audits/{audit1_id}",
+        headers=arch_headers,
+        json={
+            "audit_date": "2026-03-08",
+            "ai_summary": "Platea hormigonada. Columnas al 40%. Sin mampostería iniciada.",
+            "category_progress": {
+                "foundations": 100.0,
+                "structure": 40.0,
+                "masonry": 0.0,
+                "roofing": 0.0,
+                "subfloors": 0.0,
+                "plastering": 0.0,
+            },
+        },
+    )
+    assert patched.status_code == 200
+    body = patched.json()
+    assert body["audit_date"] == "2026-03-08"
+    assert body["ai_observations"] == (
+        "Platea hormigonada. Columnas al 40%. Sin mampostería iniciada."
+    )
+    # 100% * 0.12 + 40% * 0.14 = 17.6%
+    assert body["progress_percentage"] == 17.6
+    assert body["calculated_materials_json"]["category_deltas"]["structure"] == 40.0
+    # 50 ml * 40% = 20 ml -> 4.4 * 20 = 88.0 net -> 92.4 gross -> 8 bars of 12m
+    assert body["calculated_materials_json"]["totals"]["acero_10mm_ml"]["gross_quantity"] == 92.4
+    assert repo.milestones[0].status == "completed"
+    assert repo.milestones[1].status == "in_progress"
+    assert repo.milestones[1].completed_at is None
+
+    # Next audit uses architect-confirmed 40% structure as baseline -> delta = 80% - 40% = 40%
+    second = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=arch_headers,
+        data={"audit_date": "2026-03-20"},
+        files={"file": ("day12.jpg", b"img-day12", "image/jpeg")},
+    )
+    assert second.status_code == 201
+    mat2 = second.json()["calculated_materials_json"]
+    assert mat2["category_deltas"]["structure"] == 40.0
+    assert mat2["category_deltas"]["masonry"] == 90.0
+
+
+def test_pdf_include_materials_false_omits_table_and_prompt_enforces_libro_de_obra(
+    audit_env: tuple[InMemoryAuditsRepository, FakeVisionAnalyzer, TestClient, UUID],
+) -> None:
+    """GET .../pdf?include_materials=false omits materials section; prompt uses Libro de Obra."""
+    _, _, client, pid = audit_env
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+
+    created = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        files={"file": ("site.jpg", b"jpg-bytes", "image/jpeg")},
+    )
+    assert created.status_code == 201
+    audit_id = created.json()["id"]
+
+    pdf_with = client.get(
+        f"/api/v1/projects/{pid}/audits/{audit_id}/pdf?include_materials=true",
+        headers=headers,
+    )
+    pdf_without = client.get(
+        f"/api/v1/projects/{pid}/audits/{audit_id}/pdf?include_materials=false",
+        headers=headers,
+    )
+    assert pdf_with.status_code == 200
+    assert pdf_without.status_code == 200
+    assert pdf_with.content.startswith(b"%PDF-")
+    assert pdf_without.content.startswith(b"%PDF-")
+
+    text_with = _extract_pdf_text_bytes(pdf_with.content)
+    text_without = _extract_pdf_text_bytes(pdf_without.content)
+    assert b"Materiales Te" in text_with
+    assert b"Materiales Te" not in text_without
+
+    prompt = _build_engineering_prompt(False, "Casa Test (120 m2)")
+    assert "Libro de Obra" in prompt
+    assert "se observa" in prompt
+    assert "se aprecia" in prompt
+    assert "Terreno nivelado y delimitado." in prompt
+    assert "Pendiente: cubierta de chapa y contrapisos." in prompt
+
+
+def test_manual_audit_without_photo_skips_ai_inherits_progress_and_generates_pdf(
+    audit_env: tuple[InMemoryAuditsRepository, FakeVisionAnalyzer, TestClient, UUID],
+) -> None:
+    """Manual audit without photo skips Gemini, inherits prior progress, and exports clean PDF."""
+    repo, vision, client, pid = audit_env
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    for spec in build_default_milestones(180):
+        repo.milestones.append(MilestoneRecord(
+            id=uuid4(),
+            project_id=pid,
+            user_id=UUID(ARCHITECT_ID),
+            name=spec.name,
+            target_day=spec.target_day,
+            validation_type=spec.validation_type,
+            phase=spec.phase,
+            status="pending",
+        ))
+    vision.responses = [
+        VisionAnalysisResult(
+            progress_percentage=19.0,
+            category_progress={"foundations": 100.0, "structure": 50.0},
+            ai_observations="Platea completa. Columnas al 50%.",
+        ),
+    ]
+
+    # 1) Empty manual request without file or ai_summary -> 400
+    bad_manual = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={"audit_date": "2026-03-05"},
+    )
+    assert bad_manual.status_code == 400
+
+    # 2) Photo audit establishes baseline (12% + 7% = 19.0%)
+    photo_resp = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={"audit_date": "2026-03-10"},
+        files={"file": ("site.jpg", b"photo-bytes", "image/jpeg")},
+    )
+    assert photo_resp.status_code == 201
+    assert len(vision.calls) == 1
+
+    # 3) Manual audit without photo & without category_progress inherits baseline without AI call
+    manual_resp = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={
+            "audit_date": "2026-03-15",
+            "ai_summary": "Prueba hidráulica aprobada en sanitarios. Sin novedades.",
+        },
+    )
+    assert manual_resp.status_code == 201
+    manual = manual_resp.json()
+    assert manual["image_url"] is None
+    assert manual["progress_percentage"] == 19.0
+    assert manual["ai_observations"] == "Prueba hidráulica aprobada en sanitarios. Sin novedades."
+    assert manual["calculated_materials_json"]["category_progress"]["foundations"] == 100.0
+    assert manual["calculated_materials_json"]["category_progress"]["structure"] == 50.0
+    assert len(vision.calls) == 1  # Gemini Vision was NOT invoked
+
+    # 4) PDF export works cleanly for photo-less manual audit
+    pdf_resp = client.get(
+        f"/api/v1/projects/{pid}/audits/{manual['id']}/pdf?include_materials=false",
+        headers=headers,
+    )
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content.startswith(b"%PDF-")
+    pdf_text = _extract_pdf_text_bytes(pdf_resp.content)
+    assert b"Parte manual sin fotograf" in pdf_text
+    assert b"Prueba hidr" in pdf_text
+
+    # 5) Manual audit with explicit category_progress JSON updates progress and syncs milestone %
+    manual_cat_resp = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={
+            "audit_date": "2026-03-20",
+            "ai_summary": "Montaje parcial de cubierta metálica al 60%.",
+            "category_progress": '{"roofing": 60}',
+        },
+    )
+    assert manual_cat_resp.status_code == 201
+    # 19.0% + 60% * 0.10 = 25.0%
+    assert manual_cat_resp.json()["progress_percentage"] == 25.0
+    assert repo.milestones[2].status == "in_progress"
+    assert repo.milestones[2].progress_percentage == 60.0
+    assert len(vision.calls) == 1
+
+
+def test_audit_updates_hidden_installations_and_terminaciones_and_global_progress(
+    audit_env: tuple[InMemoryAuditsRepository, FakeVisionAnalyzer, TestClient, UUID],
+) -> None:
+    """Updating Instalaciones ocultas & Terminaciones from audit persists % and global progress."""
+    repo, vision, client, pid = audit_env
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    for spec in build_default_milestones(180):
+        repo.milestones.append(MilestoneRecord(
+            id=uuid4(),
+            project_id=pid,
+            user_id=UUID(ARCHITECT_ID),
+            name=spec.name,
+            target_day=spec.target_day,
+            validation_type=spec.validation_type,
+            phase=spec.phase,
+            status="pending",
+        ))
+    hidden_inst = repo.milestones[3]  # Instalaciones ocultas (Obra Gris weight 6%)
+    ceilings = repo.milestones[6]     # Cielorrasos (Terminaciones weight 8%)
+
+    # 1) Manual audit updates Instalaciones ocultas to 10% without altering material calculation
+    post_resp = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={
+            "audit_date": "2026-03-18",
+            "ai_summary": "Se realizan cañerías de entrada de agua.",
+            "milestone_progress_updates": json.dumps({str(hidden_inst.id): 10}),
+        },
+    )
+    assert post_resp.status_code == 201
+    audit = post_resp.json()
+    assert audit["calculated_materials_json"]["totals"] == {}
+    assert repo.milestones[3].progress_percentage == 10.0
+    assert repo.milestones[3].status == "in_progress"
+    # 10% of 1/6 Obra Gris * 0.6 = 1.0%
+    assert calculate_global_progress(repo.milestones, audit["progress_percentage"]) == 1.0
+    assert len(vision.calls) == 0
+
+    # 2) PATCH audit updates Instalaciones ocultas (50%) + Cielorrasos (25%), ignores foreign UUID
+    patch_resp = client.patch(
+        f"/api/v1/projects/{pid}/audits/{audit['id']}",
+        headers=headers,
+        json={
+            "milestone_progress_updates": {
+                str(hidden_inst.id): 50,
+                str(ceilings.id): 25,
+                str(uuid4()): 90,
+            },
+        },
+    )
+    assert patch_resp.status_code == 200
+    assert repo.milestones[3].progress_percentage == 50.0
+    assert repo.milestones[6].progress_percentage == 25.0
+    assert repo.milestones[6].status == "in_progress"
+    # 50% of 1/6 Obra Gris * 0.6 (5.0) + 25% of 1/5 Terminaciones * 0.4 (2.0) = 7.0%
+    patched_pct = patch_resp.json()["progress_percentage"]
+    assert calculate_global_progress(repo.milestones, patched_pct) == 7.0
