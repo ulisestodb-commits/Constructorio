@@ -1,8 +1,12 @@
 "use client";
 
-import type { MilestoneItem } from "@/lib/types";
+import type { MilestoneItem, ProjectType } from "@/lib/types";
 
-export function selectOtherScheduleMilestones(milestones: MilestoneItem[]): MilestoneItem[] {
+export function selectOtherScheduleMilestones(
+  milestones: MilestoneItem[],
+  projectType: ProjectType = "obra_nueva"
+): MilestoneItem[] {
+  if (projectType === "remodelacion") return milestones;
   return milestones.filter(
     (m) => m.phase === "terminaciones" || m.validation_type === "manual_checklist"
   );
@@ -34,11 +38,18 @@ interface OtherMilestonesEditorProps {
   milestones: MilestoneItem[];
   values: Record<string, number>;
   disabled: boolean;
+  title?: string;
+  subtitle?: string;
   onChange: (milestoneId: string, value: number) => void;
 }
 
 export function OtherMilestonesEditor({
-  milestones, values, disabled, onChange,
+  milestones,
+  values,
+  disabled,
+  title = "Otros hitos del cronograma",
+  subtitle = "Actualiza el cronograma sin afectar el cómputo de materiales",
+  onChange,
 }: OtherMilestonesEditorProps) {
   if (!milestones.length) return null;
 
@@ -46,11 +57,9 @@ export function OtherMilestonesEditor({
     <div className="space-y-2 rounded-lg border border-[#E7E5E4] bg-[#FAFAF9] p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">
-          Otros hitos del cronograma
+          {title}
         </p>
-        <span className="text-[11px] text-stone-400">
-          Actualiza el cronograma sin afectar el cómputo de materiales
-        </span>
+        <span className="text-[11px] text-stone-400">{subtitle}</span>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {milestones.map((m) => {

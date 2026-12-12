@@ -5,13 +5,15 @@ import Image from "next/image";
 import { ChevronDown, ChevronUp, FileDown, FileText, ImageOff, Loader2, Pencil, Trash2 } from "lucide-react";
 import { AuditEditForm, OBRA_GRIS_CATEGORIES } from "@/features/audits/audit-edit-form";
 import { AuditMaterialsTable } from "@/features/audits/audit-materials-table";
-import { deleteAudit, downloadAuditPdf, getSignedAuditPhotoUrl } from "@/features/audits/audits-api";
+import { deleteAudit, getSignedAuditPhotoUrl } from "@/features/audits/audits-api";
 import { formatShortDateEs } from "@/features/projects/status-badges";
-import type { AuditItem, MilestoneItem } from "@/lib/types";
+import { downloadProjectReportPdf } from "@/features/reports/report-api";
+import type { AuditItem, MilestoneItem, ProjectType } from "@/lib/types";
 
 interface AuditCardProps {
-  audit: AuditItem; milestones: MilestoneItem[]; index: number; isNewReview?: boolean;
-  onUpdated: (updated: AuditItem) => void; onReviewClosed: () => void; onDeleted: (id: string) => void;
+  audit: AuditItem; projectType: ProjectType; milestones: MilestoneItem[]; index: number;
+  isNewReview?: boolean; onUpdated: (updated: AuditItem) => void;
+  onReviewClosed: () => void; onDeleted: (id: string) => void;
 }
 
 function useAuditCardState(audit: AuditItem, index: number, onDeleted: (id: string) => void) {
@@ -30,9 +32,11 @@ function useAuditCardState(audit: AuditItem, index: number, onDeleted: (id: stri
   async function onDownloadPdf(includeMaterials: boolean) {
     setActionError(null); setDownloading(true);
     try {
-      await downloadAuditPdf(audit.project_id, audit.id, `informe-auditoria-${index + 1}.pdf`, includeMaterials);
+      await downloadProjectReportPdf({
+        projectId: audit.project_id, includeMaterials, upToAuditId: audit.id,
+      });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "No se pudo descargar el PDF.");
+      setActionError(err instanceof Error ? err.message : "No se pudo generar el PDF.");
     } finally { setDownloading(false); }
   }
 
@@ -48,11 +52,12 @@ function useAuditCardState(audit: AuditItem, index: number, onDeleted: (id: stri
 }
 
 export function AuditCard({
-  audit, milestones, index, isNewReview = false, onUpdated, onReviewClosed, onDeleted,
+  audit, projectType, milestones, index, isNewReview = false, onUpdated, onReviewClosed, onDeleted,
 }: AuditCardProps) {
+  const isRemodel = projectType === "remodelacion";
   const [editing, setEditing] = useState(isNewReview);
   const [showMaterials, setShowMaterials] = useState(false);
-  const [includeMaterials, setIncludeMaterials] = useState(true);
+  const [includeMaterials, setIncludeMaterials] = useState(!isRemodel);
   const state = useAuditCardState(audit, index, onDeleted);
   const isEditMode = editing || isNewReview;
   const hasPhoto = Boolean(audit.image_url);
@@ -63,15 +68,16 @@ export function AuditCard({
         {hasPhoto ? <AuditPhotoFrame url={state.signedUrl} label={`Auditoría #${index + 1}`} /> : null}
         {isEditMode ? (
           <AuditEditForm
-            audit={audit} milestones={milestones} index={index} isNewReview={isNewReview} fullWidth={!hasPhoto}
+            audit={audit} projectType={projectType} milestones={milestones} index={index}
+            isNewReview={isNewReview} fullWidth={!hasPhoto}
             onSaved={(saved) => { setEditing(false); onUpdated(saved); }}
             onCancel={() => { setEditing(false); onReviewClosed(); }}
           />
         ) : (
           <AuditCardContent
-            audit={audit} index={index} hasPhoto={hasPhoto} showMaterials={showMaterials}
-            includeMaterials={includeMaterials} downloading={state.downloading}
-            deleting={state.deleting} actionError={state.actionError}
+            audit={audit} isRemodel={isRemodel} index={index} hasPhoto={hasPhoto}
+            showMaterials={showMaterials} includeMaterials={includeMaterials}
+            downloading={state.downloading} deleting={state.deleting} actionError={state.actionError}
             onToggleMaterials={() => setShowMaterials((v) => !v)}
             onToggleIncludeMaterials={setIncludeMaterials}
             onEdit={() => setEditing(true)}
@@ -87,9 +93,7 @@ export function AuditCard({
 function AuditPhotoFrame({ url, label }: { url: string | null; label: string }) {
   return (
     <div className="relative min-h-56 bg-stone-100 md:col-span-4">
-      {url ? (
-        <Image src={url} alt={label} fill unoptimized className="object-cover" />
-      ) : (
+      {url ? <Image src={url} alt={label} fill unoptimized className="object-cover" /> : (
         <div className="flex h-full min-h-56 flex-col items-center justify-center gap-1 text-xs text-stone-400">
           <ImageOff className="h-5 w-5" /><span>Foto privada</span>
         </div>
@@ -105,19 +109,15 @@ function CategoryProgressStrip({ progress }: { progress?: Record<string, number>
   return (
     <p className="mt-3 text-[11px] leading-relaxed text-stone-600">
       {active.map(({ key, label }, idx) => (
-        <span key={key}>
-          {idx > 0 ? <span className="mx-1.5 text-stone-300">•</span> : null}
-          <span>{label}: </span>
-          <strong className="font-semibold text-[#1C1917]">{progress[key]}%</strong>
-        </span>
+        <span key={key}>{idx > 0 ? <span className="mx-1.5 text-stone-300">•</span> : null}{label}: <strong className="font-semibold text-[#1C1917]">{progress[key]}%</strong></span>
       ))}
     </p>
   );
 }
 
 function AuditCardContent(p: {
-  audit: AuditItem; index: number; hasPhoto: boolean; showMaterials: boolean; includeMaterials: boolean;
-  downloading: boolean; deleting: boolean; actionError: string | null;
+  audit: AuditItem; isRemodel: boolean; index: number; hasPhoto: boolean; showMaterials: boolean;
+  includeMaterials: boolean; downloading: boolean; deleting: boolean; actionError: string | null;
   onToggleMaterials: () => void; onToggleIncludeMaterials: (v: boolean) => void;
   onEdit: () => void; onDownloadPdf: () => void; onDelete: () => void;
 }) {
@@ -136,9 +136,11 @@ function AuditCardContent(p: {
               </span>
             ) : null}
           </div>
-          <span className="rounded-full border border-orange-200 bg-[#FFF7ED] px-3 py-0.5 text-xs font-semibold text-[#C2410C]">
-            Avance Obra Gris: {pct}%
-          </span>
+          {!p.isRemodel ? (
+            <span className="rounded-full border border-orange-200 bg-[#FFF7ED] px-3 py-0.5 text-xs font-semibold text-[#C2410C]">
+              Avance Obra Gris: {pct}%
+            </span>
+          ) : null}
         </div>
         <div className="rounded-lg border border-[#E7E5E4] bg-[#FAFAF9] p-3">
           <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-stone-400">Libro de Obra</p>
@@ -146,7 +148,7 @@ function AuditCardContent(p: {
             {p.audit.ai_observations ?? "Sin observaciones registradas."}
           </p>
         </div>
-        <CategoryProgressStrip progress={p.audit.calculated_materials_json.category_progress} />
+        {!p.isRemodel ? <CategoryProgressStrip progress={p.audit.calculated_materials_json.category_progress} /> : null}
       </div>
       {p.showMaterials ? <AuditMaterialsTable materials={p.audit.calculated_materials_json} /> : null}
       {p.actionError ? <p className="text-xs text-red-600">{p.actionError}</p> : null}
@@ -190,7 +192,7 @@ function AuditCardActions(p: {
         <button type="button" disabled={p.downloading} onClick={p.onPdf}
           className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C1917] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#292524] disabled:opacity-60">
           {p.downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
-          Descargar PDF
+          {p.downloading ? "Generando PDF..." : "Descargar PDF"}
         </button>
       </div>
     </div>

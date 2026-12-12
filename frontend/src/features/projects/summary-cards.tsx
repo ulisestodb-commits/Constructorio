@@ -4,7 +4,12 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import { CalendarCheck2, Camera, FileText, Layers, TrendingUp } from "lucide-react";
 import { getSignedAuditPhotoUrl } from "@/features/audits/audits-api";
-import { formatShortDateEs, SCHEDULE_STATUS_META } from "@/features/projects/status-badges";
+import {
+  formatShortDateEs,
+  PROJECT_TYPE_META,
+  resolveProjectType,
+  SCHEDULE_STATUS_META,
+} from "@/features/projects/status-badges";
 import type { AuditItem, MilestoneItem, ProjectDetail } from "@/lib/types";
 
 interface SummaryCardsProps {
@@ -31,6 +36,7 @@ export function SummaryCards({
   project, audits, onOpenSchedule, onOpenAudits, onOpenPresets,
 }: SummaryCardsProps) {
   const latestAudit = audits.length ? audits[audits.length - 1] : null;
+  const typeMeta = PROJECT_TYPE_META[resolveProjectType(project.project_type)];
   const greyAvg = phaseAvgPct(project.milestones.filter((m) => m.phase !== "terminaciones"));
   const finAvg = phaseAvgPct(project.milestones.filter((m) => m.phase === "terminaciones"));
 
@@ -38,6 +44,7 @@ export function SummaryCards({
     <section aria-label="Resumen de obra" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <GlobalProgressWidget
         progress={project.global_progress_percentage ?? 0}
+        baseLabel={typeMeta.basePhaseLabel}
         greyAvg={greyAvg}
         finAvg={finAvg}
         onClick={onOpenSchedule}
@@ -50,8 +57,8 @@ export function SummaryCards({
 }
 
 function GlobalProgressWidget({
-  progress, greyAvg, finAvg, onClick,
-}: { progress: number; greyAvg: number; finAvg: number; onClick: () => void }) {
+  progress, baseLabel, greyAvg, finAvg, onClick,
+}: { progress: number; baseLabel: string; greyAvg: number; finAvg: number; onClick: () => void }) {
   const clamped = Math.max(0, Math.min(100, progress));
   return (
     <button type="button" onClick={onClick} className={CLICKABLE_CARD}>
@@ -67,7 +74,7 @@ function GlobalProgressWidget({
         />
       </div>
       <p className="mt-2 text-[11px] text-stone-500">
-        Obra Gris: <strong className="text-stone-700">{greyAvg}%</strong> • Terminaciones:{" "}
+        {baseLabel}: <strong className="text-stone-700">{greyAvg}%</strong> • Terminaciones:{" "}
         <strong className="text-stone-700">{finAvg}%</strong>
       </p>
     </button>

@@ -13,9 +13,14 @@ from app.core.config import get_settings
 from app.features.audits.router import router as audits_router
 from app.features.presets.router import router as presets_router
 from app.features.projects.router import router as projects_router
+from app.features.reports.router import router as reports_router
 
 logger = logging.getLogger("uvicorn.error")
-_DEFAULT_LOCAL_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
+_DEFAULT_ALLOWED_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://constructorio.xendar.com.ar",
+)
 
 
 class HealthResponse(BaseModel):
@@ -27,9 +32,9 @@ class HealthResponse(BaseModel):
 
 
 def _resolve_cors_origins(configured: list[str]) -> list[str]:
-    """Ensure local Next.js origins are always permitted alongside configured origins."""
+    """Ensure production and local Next.js origins are always permitted alongside env origins."""
     merged = list(configured)
-    for origin in _DEFAULT_LOCAL_ORIGINS:
+    for origin in _DEFAULT_ALLOWED_ORIGINS:
         if origin not in merged:
             merged.append(origin)
     return merged
@@ -79,6 +84,7 @@ def create_app() -> FastAPI:
     application.include_router(projects_router, prefix=settings.api_v1_prefix)
     application.include_router(presets_router, prefix=settings.api_v1_prefix)
     application.include_router(audits_router, prefix=settings.api_v1_prefix)
+    application.include_router(reports_router, prefix=settings.api_v1_prefix)
     return application
 
 

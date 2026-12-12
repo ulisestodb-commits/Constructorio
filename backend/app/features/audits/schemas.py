@@ -117,6 +117,13 @@ class AuditUpdateRecord(BaseModel):
     calculated_materials_json: AuditMaterialsSummary
 
 
+class AuditPreviewResponse(BaseModel):
+    """Suggested technical log and category progress returned without persisting."""
+
+    ai_summary: str
+    category_progress: dict[str, int] = Field(default_factory=dict)
+
+
 class AuditResponse(BaseModel):
     """Audit representation returned by API endpoints."""
 
@@ -156,12 +163,17 @@ def validate_upload_image(
 
 
 def parse_manual_audit_inputs(
-    ai_summary: str | None, raw_categories: str | None, previous_categories: dict[str, float] | None
+    ai_summary: str | None,
+    raw_categories: str | None,
+    previous_categories: dict[str, float] | None,
+    has_photo: bool = False,
 ) -> tuple[str, dict[str, float]]:
-    """Validate manual summary and merge optional category_progress onto previous baseline."""
+    """Validate summary and merge optional category_progress onto previous baseline."""
     summary = (ai_summary or "").strip()
     if not summary:
-        raise ValueError("Ingresá el parte técnico o adjuntá una foto.")
+        if not has_photo:
+            raise ValueError("Ingresá el parte técnico o adjuntá una foto.")
+        summary = "Registro fotográfico de obra."
     parsed: dict[str, float] | None = None
     if raw_categories is not None and raw_categories.strip():
         decoded: object = json.loads(raw_categories)

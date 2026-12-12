@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile,
 
 from app.core.config import get_settings
 from app.core.database import get_supabase_client
+from app.core.rate_limit import ai_preview_limiter
 from app.core.security import AuthenticatedUser, get_current_user
 from app.features.audits.repository import SupabaseAuditsRepository
-from app.features.audits.schemas import AuditResponse, AuditUpdateRequest
+from app.features.audits.schemas import AuditPreviewResponse, AuditResponse, AuditUpdateRequest
 from app.features.audits.service import AuditsService
 from app.integrations.gemini_vision import GeminiVisionClient
 
@@ -30,6 +31,26 @@ def get_audits_service(
         vision_client=vision,
         max_upload_size_mb=settings.max_upload_size_mb,
         max_monthly_audits=settings.max_monthly_audits_per_project,
+    )
+
+
+@router.post("/analyze-preview", response_model=AuditPreviewResponse)
+async def analyze_audit_preview(
+    project_id: UUID,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    service: Annotated[AuditsService, Depends(get_audits_service)],
+    file: Annotated[UploadFile, File()],
+    audit_date: Annotated[date | None, Form()] = None,
+) -> AuditPreviewResponse:
+    """Analyze a site photo with Gemini Vision and return an editable draft without saving."""
+    ai_preview_limiter.check(current_user.user_id)
+    image_bytes = await file.read()
+    return service.analyze_audit_preview(
+        project_id=project_id,
+        user_id=current_user.user_id,
+        image_bytes=image_bytes,
+        content_type=file.content_type,
+        audit_date=audit_date,
     )
 
 

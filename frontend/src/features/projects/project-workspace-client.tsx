@@ -14,6 +14,7 @@ import { CreateProjectModal } from "@/features/projects/create-project-modal";
 import { ProjectHeader } from "@/features/projects/project-header";
 import { getProjectDetail, listProjects } from "@/features/projects/projects-api";
 import { ScheduleTab } from "@/features/projects/schedule-tab";
+import { resolveProjectType } from "@/features/projects/status-badges";
 import { SummaryCards } from "@/features/projects/summary-cards";
 import type { AuditItem, PresetItem, ProjectDetail, ProjectSummary } from "@/lib/types";
 
@@ -66,7 +67,6 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
 
   const userEmail = user.email ?? "";
   const userName = deriveDisplayName(userEmail, user.user_metadata);
-  const latestAudit = audits.length ? audits[audits.length - 1] : null;
 
   return (
     <div className="flex min-h-screen bg-[#FAFAF9]">
@@ -79,7 +79,7 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <ProjectHeader
-          project={project} latestAudit={latestAudit} auditCount={audits.length}
+          project={project}
           onOpenMobileMenu={() => setMobileOpen(true)}
           onRefreshProject={refreshProjectOnly}
           onGoToUploadAudit={() => setTab("audits")}
@@ -141,8 +141,12 @@ function WorkspaceTabBody({
       </div>
       <div className={tab === "audits" ? "" : "hidden"}>
         <AuditsTab
-          projectId={project.id} milestones={project.milestones} audits={audits}
-          onAuditsChange={onAuditsChange} onAuditChanged={onRefreshProject}
+          projectId={project.id}
+          projectType={resolveProjectType(project.project_type)}
+          milestones={project.milestones}
+          audits={audits}
+          onAuditsChange={onAuditsChange}
+          onAuditChanged={onRefreshProject}
         />
       </div>
     </>

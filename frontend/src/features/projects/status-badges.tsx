@@ -1,6 +1,7 @@
 import type {
   MilestoneStatus,
   ProjectStatus,
+  ProjectType,
   ScheduleStatus,
   ValidationType,
 } from "@/lib/types";
@@ -8,6 +9,47 @@ import type {
 interface BadgeStyle {
   label: string;
   className: string;
+}
+
+export interface ProjectTypeMeta {
+  label: string;
+  basePhaseLabel: string;
+  baseWeightLabel: string;
+  finishingWeightLabel: string;
+  baseSubtitle: string;
+  finishingSubtitle: string;
+  milestoneCount: number;
+  selectorDescription: string;
+  badgeClassName: string;
+}
+
+export const PROJECT_TYPE_META: Record<ProjectType, ProjectTypeMeta> = {
+  obra_nueva: {
+    label: "Obra nueva",
+    basePhaseLabel: "Obra Gris",
+    baseWeightLabel: "OBRA GRIS (60%)",
+    finishingWeightLabel: "TERMINACIONES (40%)",
+    baseSubtitle: "Estructura, envolvente e instalaciones base",
+    finishingSubtitle: "Cielorrasos, aberturas, pisos, pintura y entrega",
+    milestoneCount: 11,
+    selectorDescription: "11 hitos • 60% Obra Gris / 40% Terminaciones",
+    badgeClassName: "border-stone-200 bg-stone-100 text-stone-700",
+  },
+  remodelacion: {
+    label: "Remodelación",
+    basePhaseLabel: "Obra Base",
+    baseWeightLabel: "OBRA BASE (50%)",
+    finishingWeightLabel: "TERMINACIONES (50%)",
+    baseSubtitle: "Demolición, albañilería, instalaciones y revoques",
+    finishingSubtitle: "Cielorrasos, pisos, aberturas, pintura y entrega",
+    milestoneCount: 9,
+    selectorDescription: "9 hitos • 50% Obra Base / 50% Terminaciones",
+    badgeClassName: "border-orange-200 bg-[#FFF7ED] text-[#C2410C]",
+  },
+};
+
+export function resolveProjectType(projectType?: ProjectType): ProjectType {
+  return projectType === "remodelacion" ? "remodelacion" : "obra_nueva";
 }
 
 const MONTHS_SHORT_ES = [

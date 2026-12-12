@@ -4,7 +4,7 @@ import { useState, type Dispatch, type SetStateAction } from "react";
 import { Camera } from "lucide-react";
 import { AuditCard } from "@/features/audits/audit-card";
 import { AuditUploadCard } from "@/features/audits/audit-upload-card";
-import type { AuditItem, MilestoneItem } from "@/lib/types";
+import type { AuditItem, MilestoneItem, ProjectType } from "@/lib/types";
 
 export function sortAuditsChronologically(items: AuditItem[]): AuditItem[] {
   return [...items].sort((a, b) => {
@@ -17,6 +17,7 @@ export function sortAuditsChronologically(items: AuditItem[]): AuditItem[] {
 
 interface AuditsTabProps {
   projectId: string;
+  projectType: ProjectType;
   milestones: MilestoneItem[];
   audits: AuditItem[];
   onAuditsChange: Dispatch<SetStateAction<AuditItem[]>>;
@@ -25,6 +26,7 @@ interface AuditsTabProps {
 
 export function AuditsTab({
   projectId,
+  projectType,
   milestones,
   audits,
   onAuditsChange,
@@ -32,19 +34,23 @@ export function AuditsTab({
 }: AuditsTabProps) {
   const [reviewingId, setReviewingId] = useState<string | null>(null);
 
+  const latestAudit = audits.length ? audits[audits.length - 1] : null;
+
   return (
     <div className="space-y-6">
       <AuditUploadCard
         projectId={projectId}
+        projectType={projectType}
         milestones={milestones}
+        latestAudit={latestAudit}
         onUploaded={(created) => {
           onAuditsChange((prev) => sortAuditsChronologically([...prev, created]));
-          if (created.image_url) setReviewingId(created.id);
           if (onAuditChanged) void onAuditChanged();
         }}
       />
       <AuditsGallery
         audits={audits}
+        projectType={projectType}
         milestones={milestones}
         reviewingId={reviewingId}
         onUpdated={(updated) => {
@@ -66,9 +72,9 @@ export function AuditsTab({
 }
 
 function AuditsGallery({
-  audits, milestones, reviewingId, onUpdated, onReviewClosed, onDeleted,
+  audits, projectType, milestones, reviewingId, onUpdated, onReviewClosed, onDeleted,
 }: {
-  audits: AuditItem[]; milestones: MilestoneItem[]; reviewingId: string | null;
+  audits: AuditItem[]; projectType: ProjectType; milestones: MilestoneItem[]; reviewingId: string | null;
   onUpdated: (updated: AuditItem) => void;
   onReviewClosed: (id: string) => void;
   onDeleted: (id: string) => void;
@@ -90,6 +96,7 @@ function AuditsGallery({
         <AuditCard
           key={audit.id}
           audit={audit}
+          projectType={projectType}
           milestones={milestones}
           index={idx}
           isNewReview={audit.id === reviewingId}

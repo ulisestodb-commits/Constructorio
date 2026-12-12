@@ -11,6 +11,8 @@ from google.genai import types
 from google.genai.errors import APIError
 from pydantic import BaseModel, Field, ValidationError, create_model, field_validator
 
+from app.integrations.gemini_prompts import PROMPT_SPECS
+
 logger = logging.getLogger(__name__)
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 PRESET_CATEGORY_KEYS = (
@@ -91,6 +93,7 @@ class VisionAnalyzer(Protocol):
         self, current_image_bytes: bytes, mime_type: str, previous_image_bytes: bytes | None,
         project_context: str, previous_mime_type: str = "image/jpeg",
         previous_category_progress: dict[str, float] | None = None,
+        project_type: str = "obra_nueva",
     ) -> VisionAnalysisResult: ...
 
 
@@ -102,8 +105,7 @@ def _format_previous_progress(previous_category_progress: dict[str, float] | Non
     summary = ", ".join(f"{k}={v:.1f}%" for k, v in norm.items())
     return (
         f"Estado previo consolidado por rubro: {summary}. "
-        "MEMORIA DE AVANCE: si una etapa previa quedo tapada por avance posterior "
-        "(ej. revoque cubriendo mamposteria/columnas, o muros cubriendo cimientos), "
+        "MEMORIA DE AVANCE: si una etapa previa quedo tapada por avance posterior, "
         "NO bajes su porcentaje; mantene al menos el valor previo y evalua lo nuevo."
     )
 
@@ -111,31 +113,21 @@ def _format_previous_progress(previous_category_progress: dict[str, float] | Non
 def _build_engineering_prompt(
     has_previous_image: bool, project_context: str,
     previous_category_progress: dict[str, float] | None = None,
+    project_type: str = "obra_nueva",
 ) -> str:
     """Build the civil engineering prompt in Spanish for Day 0 or delta comparison."""
     mode = (
         "Fotografias cronologicas (ANTERIOR y ACTUAL). Informa el avance acumulado."
         if has_previous_image
-        else "Fotografia del DIA 0. Evalua el estado inicial y el avance por rubro."
+        else "Fotografia inicial. Evalua el estado actual de la obra."
     )
-    categories = (
-        "Rubros en `category_progress` (0.0 a 100.0): `foundations` (Fundaciones), "
-        "`structure` (Estructura), `masonry` (Mamposteria), `roofing` (Cubierta), "
-        "`subfloors` (Pisos base), `plastering` (Revoques). "
-        "Sin evidencia visual ni avance previo consolidado, el valor es 0.0."
-    )
-    tone = (
-        "Redacta `ai_observations` como asiento de Libro de Obra: maximo 2 a 3 oraciones cortas, "
-        "lenguaje tecnico seco y directo. PROHIBIDO usar descripciones literarias o de paisaje "
-        "('terreno baldio con vegetacion herbacea espontanea', 'se observa', 'se aprecia', "
-        "'se evidencia', 'parece'). "
-        "Ej. Dia 0: 'Terreno nivelado y delimitado. Sin tareas preliminares ni acopio. "
-        "Apto para inicio de replanteo y excavacion.' "
-        "Ej. Obra avanzada: 'Estructura de H°A° y mamposteria portante completas. "
-        "Revoque grueso interior y exterior ejecutado. Pendiente: cubierta de chapa y contrapisos.'"
+    categories, tone = PROMPT_SPECS.get(project_type, PROMPT_SPECS["obra_nueva"])
+    prev_ctx = (
+        "" if project_type == "remodelacion"
+        else _format_previous_progress(previous_category_progress)
     )
     parts = [
-        f"Obra: {project_context}", mode, _format_previous_progress(previous_category_progress),
+        f"Obra: {project_context}", mode, prev_ctx,
         categories, tone, "Responde exclusivamente segun el esquema JSON requerido.",
     ]
     return "\n".join(filter(None, parts))
@@ -153,6 +145,7 @@ class GeminiVisionClient:
         self, current_image_bytes: bytes, mime_type: str, previous_image_bytes: bytes | None,
         project_context: str, previous_mime_type: str = "image/jpeg",
         previous_category_progress: dict[str, float] | None = None,
+        project_type: str = "obra_nueva",
     ) -> VisionAnalysisResult:
         """Analyze site progress from current photo and optional previous audit context."""
         if not self._api_key:
@@ -160,7 +153,8 @@ class GeminiVisionClient:
         if not current_image_bytes:
             raise VisionAnalysisError("La imagen enviada está vacía.")
         prompt = _build_engineering_prompt(
-            previous_image_bytes is not None, project_context, previous_category_progress
+            previous_image_bytes is not None, project_context,
+            previous_category_progress, project_type,
         )
         parts: list[object] = (
             [types.Part.from_bytes(data=previous_image_bytes, mime_type=previous_mime_type)]

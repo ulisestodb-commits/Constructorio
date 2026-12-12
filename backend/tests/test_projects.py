@@ -79,6 +79,7 @@ class InMemoryProjectsRepository:
             id=uuid4(),
             user_id=UUID(user_id),
             name=payload.name,
+            project_type=payload.project_type,
             total_m2=payload.total_m2,
             start_date=payload.start_date,
             target_days=payload.target_days,
@@ -960,3 +961,78 @@ def test_lowering_obra_gris_reduces_global_progress_and_projects_consumed_commer
     assert totals["acero_10mm_ml"]["commercial_presentation"] == "9 barras (12 m)"
     # Alambre: 100 * 0.2 * 1.05 = 21 kg (< 25 kg rollo) -> "21 kg (< 1 rollo)"
     assert totals["alambre_negro_kg"]["commercial_presentation"] == "21 kg (< 1 rollo)"
+
+
+def test_create_remodelacion_project_populates_9_clean_milestones_and_50_50_progress(
+    repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
+) -> None:
+    """Remodelación creates 9 exact milestones without parentheses and uses 50/50 progress."""
+    _, client = repo_and_client
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+
+    resp = client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={
+            "name": "Depto Palermo",
+            "project_type": "remodelacion",
+            "total_m2": 75.0,
+            "start_date": "2026-03-01",
+            "target_days": 100,
+        },
+    )
+    assert resp.status_code == 201
+    created = resp.json()
+    assert created["project_type"] == "remodelacion"
+    milestones = created["milestones"]
+    assert len(milestones) == 9
+    expected_names = [
+        "Demolición y retiro de escombros",
+        "Albañilería y tabiquería",
+        "Instalaciones y servicios",
+        "Revoques y carpetas",
+        "Cielorrasos y enlucidos",
+        "Pisos y revestimientos",
+        "Aberturas",
+        "Pintura",
+        "Artefactos, griferías y electricidad final",
+    ]
+    assert [m["name"] for m in milestones] == expected_names
+    assert all("(" not in m["name"] and ")" not in m["name"] for m in milestones)
+    assert [m["phase"] for m in milestones[:4]] == ["obra_gris"] * 4
+    assert [m["phase"] for m in milestones[4:]] == ["terminaciones"] * 5
+    assert milestones[0]["depends_on_milestone_id"] is None
+    for idx in range(1, 9):
+        assert milestones[idx]["depends_on_milestone_id"] == milestones[idx - 1]["id"]
+
+    pid = created["id"]
+    # 2 of 4 Obra Base at 100% -> base_pct = 50% (* 0.5 = 25.0%)
+    # 1 of 5 Terminaciones at 50% -> fin_pct = 10% (* 0.5 = 5.0%) -> global = 30.0%
+    for idx in (0, 1):
+        assert client.patch(
+            f"/api/v1/projects/{pid}/milestones/{milestones[idx]['id']}",
+            headers=headers,
+            json={"progress_percentage": 100},
+        ).status_code == 200
+    assert client.patch(
+        f"/api/v1/projects/{pid}/milestones/{milestones[4]['id']}",
+        headers=headers,
+        json={"progress_percentage": 50},
+    ).status_code == 200
+
+    detail_mid = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-03-10", headers=headers
+    ).json()
+    assert detail_mid["global_progress_percentage"] == 30.0
+
+    # Complete all 4 Obra Base milestones -> 100% * 0.5 (50.0%) + 10% * 0.5 (5.0%) = 55.0%
+    for idx in (2, 3):
+        assert client.patch(
+            f"/api/v1/projects/{pid}/milestones/{milestones[idx]['id']}",
+            headers=headers,
+            json={"progress_percentage": 100},
+        ).status_code == 200
+    detail_base_done = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-03-10", headers=headers
+    ).json()
+    assert detail_base_done["global_progress_percentage"] == 55.0

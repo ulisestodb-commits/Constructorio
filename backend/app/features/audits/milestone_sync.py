@@ -82,18 +82,19 @@ def sync_milestones_from_audit(
     grey = [m for m in milestones if m.phase == "obra_gris"] or milestones
     completion_dt = datetime.combine(audit_date, time(12, 0), tzinfo=UTC)
     updated: list[MilestoneRecord] = list(milestones)
-    for idx, categories in MILESTONE_CATEGORY_MAP.items():
-        if idx >= len(grey):
-            continue
-        target = grey[idx]
-        pcts = [effective_progress.get(cat, 0.0) for cat in categories]
-        resolved = _resolve_next_milestone_state(target, pcts, allow_downgrade)
-        if resolved is None:
-            continue
-        next_status, next_pct = resolved
-        dt = (target.completed_at or completion_dt) if next_status == "completed" else None
-        saved = update_fn(target.id, next_status, dt, next_pct)
-        updated = [saved if m.id == saved.id else m for m in updated]
+    if project.project_type != "remodelacion":
+        for idx, categories in MILESTONE_CATEGORY_MAP.items():
+            if idx >= len(grey):
+                continue
+            target = grey[idx]
+            pcts = [effective_progress.get(cat, 0.0) for cat in categories]
+            resolved = _resolve_next_milestone_state(target, pcts, allow_downgrade)
+            if resolved is None:
+                continue
+            next_status, next_pct = resolved
+            dt = (target.completed_at or completion_dt) if next_status == "completed" else None
+            saved = update_fn(target.id, next_status, dt, next_pct)
+            updated = [saved if m.id == saved.id else m for m in updated]
     updated = _apply_manual_milestone_updates(updated, manual_updates, completion_dt, update_fn)
     calculate_project_schedule(
         project.start_date, project.target_days, updated, reference_date=audit_date

@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.core.database import get_supabase_client
+from app.core.rate_limit import ai_preview_limiter
 from app.core.security import get_jwk_client
 from app.features.audits.router import get_audits_service
 from app.features.audits.schemas import (
@@ -78,6 +79,7 @@ class FakeVisionAnalyzer:
         project_context: str,
         previous_mime_type: str = "image/jpeg",
         previous_category_progress: dict[str, float] | None = None,
+        project_type: str = "obra_nueva",
     ) -> VisionAnalysisResult:
         self.calls.append({
             "current": current_image_bytes,
@@ -86,6 +88,7 @@ class FakeVisionAnalyzer:
             "previous_mime": previous_mime_type,
             "context": project_context,
             "previous_category_progress": previous_category_progress,
+            "project_type": project_type,
         })
         if self.raise_error is not None:
             raise self.raise_error
@@ -292,11 +295,13 @@ def audit_env() -> Generator[
         max_upload_size_mb=5,
         max_monthly_audits=2,
     )
+    ai_preview_limiter.reset()
     app.dependency_overrides[get_jwk_client] = lambda: FakeJWKClient()
     app.dependency_overrides[get_audits_service] = lambda: service
     with TestClient(app) as client:
         yield repo, vision, client, project_id
     app.dependency_overrides.clear()
+    ai_preview_limiter.reset()
 
 
 def test_day0_and_sequential_audits_calculate_delta_materials_and_steel_bars(
@@ -306,9 +311,23 @@ def test_day0_and_sequential_audits_calculate_delta_materials_and_steel_bars(
     repo, vision, client, pid = audit_env
     headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
 
+    preview0 = client.post(
+        f"/api/v1/projects/{pid}/audits/analyze-preview",
+        headers=headers,
+        files={"file": ("day0.jpg", b"jpeg-day0-bytes", "image/jpeg")},
+    )
+    assert preview0.status_code == 200
+    draft0 = preview0.json()
+    assert vision.calls[0]["previous"] is None
+    assert len(repo.audits) == 0
+
     day0_resp = client.post(
         f"/api/v1/projects/{pid}/audits",
         headers=headers,
+        data={
+            "ai_summary": draft0["ai_summary"],
+            "category_progress": json.dumps(draft0["category_progress"]),
+        },
         files={"file": ("day0.jpg", b"jpeg-day0-bytes", "image/jpeg")},
     )
     assert day0_resp.status_code == 201
@@ -316,7 +335,6 @@ def test_day0_and_sequential_audits_calculate_delta_materials_and_steel_bars(
     assert day0["previous_audit_id"] is None
     # Deterministic Obra Gris: 40% * 0.12 + 20% * 0.14 = 7.6%
     assert day0["progress_percentage"] == 7.6
-    assert vision.calls[0]["previous"] is None
     assert day0["image_url"] in repo.storage
     # 50 ml * 20% = 10 ml -> 4.4 * 10 = 44.0 net -> 46.2 gross -> ceil(46.2/12) = 4 bars
     mat_d0 = day0["calculated_materials_json"]
@@ -328,9 +346,22 @@ def test_day0_and_sequential_audits_calculate_delta_materials_and_steel_bars(
     assert mat_d0["totals"]["cemento_bolsas_50kg"]["gross_quantity"] == 3.0
     assert mat_d0["steel_bars_12m"]["acero_10mm_ml"]["commercial_bars_12m"] == 4
 
+    preview1 = client.post(
+        f"/api/v1/projects/{pid}/audits/analyze-preview",
+        headers=headers,
+        files={"file": ("day15.png", b"png-day15-bytes", "image/png")},
+    )
+    assert preview1.status_code == 200
+    draft1 = preview1.json()
+    assert vision.calls[1]["previous"] == b"jpeg-day0-bytes"
+
     seq_resp = client.post(
         f"/api/v1/projects/{pid}/audits",
         headers=headers,
+        data={
+            "ai_summary": draft1["ai_summary"],
+            "category_progress": json.dumps(draft1["category_progress"]),
+        },
         files={"file": ("day15.png", b"png-day15-bytes", "image/png")},
     )
     assert seq_resp.status_code == 201
@@ -338,7 +369,7 @@ def test_day0_and_sequential_audits_calculate_delta_materials_and_steel_bars(
     assert seq["previous_audit_id"] == day0["id"]
     # Deterministic Obra Gris: 40% * 0.12 + 45% * 0.14 = 11.1% (delta 3.5%)
     assert seq["progress_percentage"] == 11.1
-    assert vision.calls[1]["previous"] == b"jpeg-day0-bytes"
+    assert len(vision.calls) == 2
     # Delta = 25% -> 50 ml * 0.25 = 12.5 ml -> 4.4 * 12.5 = 55.0 net -> 57.75 gross -> 5 bars
     mat_seq = seq["calculated_materials_json"]
     assert mat_seq["progress_delta_percentage"] == 3.5
@@ -412,7 +443,7 @@ def test_rejects_when_monthly_audit_limit_exceeded(
         files={"file": ("3.jpg", b"img3", "image/jpeg")},
     )
     assert third.status_code == 429
-    assert len(vision.calls) == 2
+    assert len(vision.calls) == 0
 
 
 def test_pdf_report_generation_and_member_listing(
@@ -473,12 +504,13 @@ def test_audits_auth_rbac_and_vision_cleanup(
 
     vision.raise_error = VisionAnalysisError("Simulated upstream failure")
     failed = client.post(
-        f"/api/v1/projects/{pid}/audits",
+        f"/api/v1/projects/{pid}/audits/analyze-preview",
         headers=arch_headers,
         files={"file": ("a.jpg", b"bytes", "image/jpeg")},
     )
     assert failed.status_code == 502
     assert len(repo.storage) == 0
+    assert len(repo.audits) == 0
 
 
 def test_gemini_vision_client_validates_missing_api_key() -> None:
@@ -562,7 +594,14 @@ def test_per_category_delta_omits_zero_progress_roofing_materials() -> None:
     ])
     service = AuditsService(repository=repo, vision_client=vision)
 
-    day0 = service.create_audit(project_id, ARCHITECT_ID, b"day0-img", "image/jpeg")
+    day0 = service.create_audit(
+        project_id,
+        ARCHITECT_ID,
+        b"day0-img",
+        "image/jpeg",
+        ai_summary="Solo se observan fundaciones ejecutadas; sin cubierta.",
+        category_progress_json=json.dumps({"fundaciones": 100.0, "cubierta": 0.0}),
+    )
     assert day0.progress_percentage == 12.0
     mat_d0 = day0.calculated_materials_json.model_dump()
     assert mat_d0["category_progress"]["foundations"] == 100.0
@@ -583,7 +622,14 @@ def test_per_category_delta_omits_zero_progress_roofing_materials() -> None:
     assert mat_d0["totals"]["arena_m3"]["net_quantity"] == 1.08
     assert mat_d0["totals"]["arena_m3"]["gross_quantity"] == 1.14
 
-    day2 = service.create_audit(project_id, ARCHITECT_ID, b"day2-img", "image/jpeg")
+    day2 = service.create_audit(
+        project_id,
+        ARCHITECT_ID,
+        b"day2-img",
+        "image/jpeg",
+        ai_summary="Avance parcial de cubierta metalica.",
+        category_progress_json=json.dumps({"foundations": 100.0, "roofing": 50.0}),
+    )
     assert day2.progress_percentage == 17.0
     mat_d2 = day2.calculated_materials_json.model_dump()
     assert mat_d2["category_deltas"]["foundations"] == 0.0
@@ -724,7 +770,13 @@ def test_audit_mesh_panels_chronological_audit_date_and_pdf_date_only() -> None:
 
     # First upload is for 2026-03-20 (100% foundations)
     later = service.create_audit(
-        project_id, ARCHITECT_ID, b"img-later", "image/jpeg", audit_date=date(2026, 3, 20)
+        project_id,
+        ARCHITECT_ID,
+        b"img-later",
+        "image/jpeg",
+        audit_date=date(2026, 3, 20),
+        ai_summary="Platea completa.",
+        category_progress_json=json.dumps({"foundations": 100.0}),
     )
     assert later.audit_date == date(2026, 3, 20)
     later_mat = later.calculated_materials_json
@@ -733,7 +785,13 @@ def test_audit_mesh_panels_chronological_audit_date_and_pdf_date_only() -> None:
 
     # Second upload is backdated to 2026-03-10 -> must NOT compare against 2026-03-20!
     earlier = service.create_audit(
-        project_id, ARCHITECT_ID, b"img-earlier", "image/jpeg", audit_date=date(2026, 3, 10)
+        project_id,
+        ARCHITECT_ID,
+        b"img-earlier",
+        "image/jpeg",
+        audit_date=date(2026, 3, 10),
+        ai_summary="Foto previa cargada retroactivamente.",
+        category_progress_json=json.dumps({"foundations": 40.0}),
     )
     assert earlier.previous_audit_id is None
     assert earlier.calculated_materials_json.category_deltas["foundations"] == 40.0
@@ -773,15 +831,28 @@ def test_monotonicity_prevents_occlusion_regression_and_passes_memory() -> None:
     ])
     service = AuditsService(repository=repo, vision_client=vision)
 
-    first = service.create_audit(
+    preview1 = service.analyze_audit_preview(
         project_id, ARCHITECT_ID, b"img1", "image/jpeg", audit_date=date(2026, 3, 5)
+    )
+    first = service.create_audit(
+        project_id, ARCHITECT_ID, b"img1", "image/jpeg", audit_date=date(2026, 3, 5),
+        ai_summary=preview1.ai_summary,
+        category_progress_json=json.dumps(preview1.category_progress),
     )
     assert first.progress_percentage == 12.0
 
-    second = service.create_audit(
+    preview2 = service.analyze_audit_preview(
         project_id, ARCHITECT_ID, b"img2", "image/jpeg", audit_date=date(2026, 3, 25)
     )
     assert vision.calls[1]["previous_category_progress"] is not None
+    assert preview2.category_progress["foundations"] == 100
+    assert preview2.category_progress["plastering"] == 100
+
+    second = service.create_audit(
+        project_id, ARCHITECT_ID, b"img2", "image/jpeg", audit_date=date(2026, 3, 25),
+        ai_summary=preview2.ai_summary,
+        category_progress_json=json.dumps(preview2.category_progress),
+    )
     mat2 = second.calculated_materials_json
     assert mat2.category_progress["foundations"] == 100.0
     assert mat2.category_progress["plastering"] == 100.0
@@ -839,7 +910,20 @@ def test_audit_syncs_milestones_with_historical_audit_date_and_respects_manual()
     service = AuditsService(repository=repo, vision_client=vision)
     historical_date = date(2026, 3, 10)
     service.create_audit(
-        project_id, ARCHITECT_ID, b"img", "image/jpeg", audit_date=historical_date
+        project_id,
+        ARCHITECT_ID,
+        b"img",
+        "image/jpeg",
+        audit_date=historical_date,
+        ai_summary="Fundaciones completas. Estructura lista; mampostería al 45%.",
+        category_progress_json=json.dumps({
+            "foundations": 100.0,
+            "structure": 100.0,
+            "masonry": 45.0,
+            "roofing": 100.0,
+            "subfloors": 95.0,
+            "plastering": 30.0,
+        }),
     )
 
     assert repo.milestones[0].status == "completed"
@@ -920,7 +1004,15 @@ def test_patch_audit_recalculates_progress_materials_resyncs_and_sets_baseline(
     first = client.post(
         f"/api/v1/projects/{pid}/audits",
         headers=arch_headers,
-        data={"audit_date": "2026-03-10"},
+        data={
+            "audit_date": "2026-03-10",
+            "ai_summary": "Detección inicial sobrestimada por IA.",
+            "category_progress": json.dumps({
+                "foundations": 100.0,
+                "structure": 100.0,
+                "masonry": 100.0,
+            }),
+        },
         files={"file": ("day0.jpg", b"img-day0", "image/jpeg")},
     )
     assert first.status_code == 201
@@ -972,7 +1064,15 @@ def test_patch_audit_recalculates_progress_materials_resyncs_and_sets_baseline(
     second = client.post(
         f"/api/v1/projects/{pid}/audits",
         headers=arch_headers,
-        data={"audit_date": "2026-03-20"},
+        data={
+            "audit_date": "2026-03-20",
+            "ai_summary": "Estructura y mampostería avanzadas.",
+            "category_progress": json.dumps({
+                "foundations": 100.0,
+                "structure": 80.0,
+                "masonry": 90.0,
+            }),
+        },
         files={"file": ("day12.jpg", b"img-day12", "image/jpeg")},
     )
     assert second.status_code == 201
@@ -1055,15 +1155,19 @@ def test_manual_audit_without_photo_skips_ai_inherits_progress_and_generates_pdf
     )
     assert bad_manual.status_code == 400
 
-    # 2) Photo audit establishes baseline (12% + 7% = 19.0%)
+    # 2) Photo audit establishes baseline (12% + 7% = 19.0%) without calling AI
     photo_resp = client.post(
         f"/api/v1/projects/{pid}/audits",
         headers=headers,
-        data={"audit_date": "2026-03-10"},
+        data={
+            "audit_date": "2026-03-10",
+            "ai_summary": "Platea completa. Columnas al 50%.",
+            "category_progress": json.dumps({"foundations": 100.0, "structure": 50.0}),
+        },
         files={"file": ("site.jpg", b"photo-bytes", "image/jpeg")},
     )
     assert photo_resp.status_code == 201
-    assert len(vision.calls) == 1
+    assert len(vision.calls) == 0
 
     # 3) Manual audit without photo & without category_progress inherits baseline without AI call
     manual_resp = client.post(
@@ -1081,7 +1185,7 @@ def test_manual_audit_without_photo_skips_ai_inherits_progress_and_generates_pdf
     assert manual["ai_observations"] == "Prueba hidráulica aprobada en sanitarios. Sin novedades."
     assert manual["calculated_materials_json"]["category_progress"]["foundations"] == 100.0
     assert manual["calculated_materials_json"]["category_progress"]["structure"] == 50.0
-    assert len(vision.calls) == 1  # Gemini Vision was NOT invoked
+    assert len(vision.calls) == 0  # Gemini Vision was NOT invoked
 
     # 4) PDF export works cleanly for photo-less manual audit
     pdf_resp = client.get(
@@ -1109,7 +1213,7 @@ def test_manual_audit_without_photo_skips_ai_inherits_progress_and_generates_pdf
     assert manual_cat_resp.json()["progress_percentage"] == 25.0
     assert repo.milestones[2].status == "in_progress"
     assert repo.milestones[2].progress_percentage == 60.0
-    assert len(vision.calls) == 1
+    assert len(vision.calls) == 0
 
 
 def test_audit_updates_hidden_installations_and_terminaciones_and_global_progress(
@@ -1170,3 +1274,116 @@ def test_audit_updates_hidden_installations_and_terminaciones_and_global_progres
     # 50% of 1/6 Obra Gris * 0.6 (5.0) + 25% of 1/5 Terminaciones * 0.4 (2.0) = 7.0%
     patched_pct = patch_resp.json()["progress_percentage"]
     assert calculate_global_progress(repo.milestones, patched_pct) == 7.0
+
+
+def test_remodelacion_audit_skips_obra_gris_mapping_and_uses_remodel_prompt() -> None:
+    """Remodelación audits skip Obra Gris mapping, apply manual %, and use remodel prompt."""
+    project_id = uuid4()
+    project = ProjectResponse(
+        id=project_id,
+        user_id=UUID(ARCHITECT_ID),
+        name="Refacción Cocina",
+        project_type="remodelacion",
+        total_m2=45.0,
+        start_date=date(2026, 3, 1),
+        target_days=90,
+        status="active",
+    )
+    repo = InMemoryAuditsRepository(project=project, recipes=[])
+    for spec in build_default_milestones(90, "remodelacion"):
+        repo.milestones.append(MilestoneRecord(
+            id=uuid4(),
+            project_id=project_id,
+            user_id=UUID(ARCHITECT_ID),
+            name=spec.name,
+            target_day=spec.target_day,
+            validation_type=spec.validation_type,
+            phase=spec.phase,
+            status="pending",
+        ))
+    vision = FakeVisionAnalyzer([
+        VisionAnalysisResult(
+            progress_percentage=20.0,
+            category_progress={"foundations": 100.0, "roofing": 100.0},
+            completed_tasks=["Picado de revestimientos"],
+            ai_observations="Demolición parcial de revestimiento cerámico en cocina.",
+        ),
+    ])
+    service = AuditsService(repository=repo, vision_client=vision)
+
+    demolition = repo.milestones[0]
+    painting = repo.milestones[7]
+    preview = service.analyze_audit_preview(
+        project_id, ARCHITECT_ID, b"remodel-img", "image/jpeg", audit_date=date(2026, 3, 10)
+    )
+    assert vision.calls[0]["project_type"] == "remodelacion"
+    assert len(repo.audits) == 0
+
+    service.create_audit(
+        project_id,
+        ARCHITECT_ID,
+        b"remodel-img",
+        "image/jpeg",
+        audit_date=date(2026, 3, 10),
+        ai_summary=preview.ai_summary,
+        category_progress_json=json.dumps({"foundations": 100.0, "roofing": 100.0}),
+        milestone_progress_json=json.dumps({str(demolition.id): 50.0, str(painting.id): 20.0}),
+    )
+
+    assert len(vision.calls) == 1
+    # foundations=100 / roofing=100 must NOT overwrite remodelación milestones
+    assert repo.milestones[0].progress_percentage == 50.0
+    assert repo.milestones[0].status == "in_progress"
+    assert repo.milestones[2].progress_percentage == 0.0
+    assert repo.milestones[7].progress_percentage == 20.0
+    assert repo.milestones[7].status == "in_progress"
+    # 50% of 1/4 Obra Base * 0.5 (6.25) + 20% of 1/5 Terminaciones * 0.5 (2.0) = 8.25 -> 8.2%
+    assert calculate_global_progress(repo.milestones, 0.0, "remodelacion") == 8.2
+
+    prompt = _build_engineering_prompt("Obra: Refacción", False, None, "remodelacion")
+    assert "REMODELACION" in prompt
+    assert "NO asumas cimientos" in prompt
+
+
+def test_analyze_preview_does_not_persist_and_post_audit_with_photo_skips_ai(
+    audit_env: tuple[InMemoryAuditsRepository, FakeVisionAnalyzer, TestClient, UUID],
+) -> None:
+    """analyze-preview returns AI draft without saving; POST /audits with photo skips Gemini."""
+    repo, vision, client, pid = audit_env
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+
+    # 1) POST /audits/analyze-preview invokes Gemini Vision without DB or Storage writes
+    preview_resp = client.post(
+        f"/api/v1/projects/{pid}/audits/analyze-preview",
+        headers=headers,
+        data={"audit_date": "2026-04-02"},
+        files={"file": ("site.jpg", b"preview-photo-bytes", "image/jpeg")},
+    )
+    assert preview_resp.status_code == 200
+    draft = preview_resp.json()
+    assert "replanteo" in draft["ai_summary"].lower()
+    assert draft["category_progress"]["foundations"] == 40
+    assert draft["category_progress"]["structure"] == 20
+    assert len(vision.calls) == 1
+    assert len(repo.audits) == 0
+    assert len(repo.storage) == 0
+
+    # 2) POST /audits with photo + manual text saves directly WITHOUT calling Gemini Vision
+    save_resp = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={
+            "audit_date": "2026-04-02",
+            "ai_summary": "Platea hormigonada según plano. Columnas en armado.",
+            "category_progress": json.dumps({"foundations": 100, "structure": 30}),
+        },
+        files={"file": ("site.jpg", b"saved-photo-bytes", "image/jpeg")},
+    )
+    assert save_resp.status_code == 201
+    saved = save_resp.json()
+    assert saved["image_url"] in repo.storage
+    assert saved["ai_observations"] == "Platea hormigonada según plano. Columnas en armado."
+    # 100% * 0.12 + 30% * 0.14 = 16.2%
+    assert saved["progress_percentage"] == 16.2
+    assert len(repo.audits) == 1
+    assert len(vision.calls) == 1  # Still 1: POST /audits did NOT call Gemini Vision

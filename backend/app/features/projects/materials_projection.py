@@ -26,6 +26,10 @@ CATEGORY_TO_OBRA_GRIS_INDEX: dict[str, int] = {
     "foundations": 0, "structure": 1, "masonry": 1,
     "roofing": 2, "subfloors": 4, "plastering": 5,
 }
+PHASE_WEIGHTS_BY_PROJECT_TYPE: dict[str, tuple[float, float]] = {
+    "obra_nueva": (0.6, 0.4),
+    "remodelacion": (0.5, 0.5),
+}
 
 
 @dataclass(frozen=True)
@@ -104,15 +108,10 @@ def build_preset_calculation(
 
 
 def _category_progress_fraction(
-    category: str | None, grey_milestones: Sequence[MilestoneScheduleInput]
+    category: str | None, grey: Sequence[MilestoneScheduleInput]
 ) -> float:
-    if not category:
-        return 0.0
-    idx = CATEGORY_TO_OBRA_GRIS_INDEX.get(category)
-    if idx is None or idx >= len(grey_milestones):
-        return 0.0
-    return _milestone_fraction(grey_milestones[idx])
-
+    idx = CATEGORY_TO_OBRA_GRIS_INDEX.get(category or "")
+    return _milestone_fraction(grey[idx]) if idx is not None and idx < len(grey) else 0.0
 
 def summarize_project_materials(
     presets: Sequence[AssignedPresetProjectionInput],
@@ -161,14 +160,17 @@ def _phase_avg_pct(items: Sequence[MilestoneScheduleInput]) -> float:
     return (sum(_milestone_fraction(m) * 100.0 for m in items) / len(items)) if items else 0.0
 
 def calculate_global_progress(
-    milestones: Sequence[MilestoneScheduleInput], latest_audit_progress: float | None = None
+    milestones: Sequence[MilestoneScheduleInput],
+    latest_audit_progress: float | None = None,
+    project_type: str = "obra_nueva",
 ) -> float:
-    """Compute global progress directly from current milestone percentages (60% / 40%)."""
+    """Compute global progress from current milestone percentages (60/40 or 50/50)."""
     if not milestones:
         return round(min(100.0, latest_audit_progress or 0.0), 1)
     grey = [m for m in milestones if getattr(m, "phase", "obra_gris") != "terminaciones"]
     finishing = [m for m in milestones if getattr(m, "phase", "obra_gris") == "terminaciones"]
-    return round(min(100.0, _phase_avg_pct(grey) * 0.6 + _phase_avg_pct(finishing) * 0.4), 1)
+    base_w, fin_w = PHASE_WEIGHTS_BY_PROJECT_TYPE.get(project_type, (0.6, 0.4))
+    return round(min(100.0, _phase_avg_pct(grey) * base_w + _phase_avg_pct(finishing) * fin_w), 1)
 
 
 def resolve_milestone_progress_sync(

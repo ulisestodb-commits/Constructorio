@@ -1,10 +1,16 @@
 import Link from "next/link";
 import { ArrowRight, Calendar, Clock, Ruler } from "lucide-react";
-import { formatShortDateEs, PROJECT_STATUS_META } from "@/features/projects/status-badges";
+import {
+  formatShortDateEs,
+  PROJECT_STATUS_META,
+  PROJECT_TYPE_META,
+  resolveProjectType,
+} from "@/features/projects/status-badges";
 import type { ProjectSummary } from "@/lib/types";
 
 export function ProjectCard({ project }: { project: ProjectSummary }) {
   const badge = PROJECT_STATUS_META[project.status];
+  const typeMeta = PROJECT_TYPE_META[resolveProjectType(project.project_type)];
   return (
     <Link
       href={`/projects/${project.id}`}
@@ -12,9 +18,14 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
     >
       <div>
         <div className="mb-3 flex items-start justify-between gap-2">
-          <h2 className="text-base font-semibold text-[#1C1917] transition group-hover:text-[#C2410C]">
-            {project.name}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold text-[#1C1917] transition group-hover:text-[#C2410C]">
+              {project.name}
+            </h2>
+            <span className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${typeMeta.badgeClassName}`}>
+              {typeMeta.label}
+            </span>
+          </div>
           <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${badge.className}`}>
             {badge.label}
           </span>

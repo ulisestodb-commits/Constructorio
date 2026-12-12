@@ -39,9 +39,8 @@ class ProjectsService:
         """Create a project and optionally populate scaled standard milestones."""
         project = self._repo.create_project(user_id, payload)
         milestones = (
-            self._populate_defaults(project.id, user_id, payload.target_days)
-            if payload.auto_populate_milestones
-            else []
+            self._populate_defaults(project.id, user_id, payload.target_days, payload.project_type)
+            if payload.auto_populate_milestones else []
         )
         return self._build_detail(project, milestones, [])
 
@@ -50,10 +49,11 @@ class ProjectsService:
     ) -> s.ProjectDetailResponse:
         """Return project details with calculated schedule projections and preset links."""
         project = self._require_access(project_id, user_id)
-        milestones = self._repo.list_milestones(project_id)
-        presets = self._repo.list_project_presets(project_id)
-        audit_pct = self._repo.get_latest_audit_progress(project_id)
-        return self._build_detail(project, milestones, presets, reference_date, audit_pct)
+        return self._build_detail(
+            project, self._repo.list_milestones(project_id),
+            self._repo.list_project_presets(project_id), reference_date,
+            self._repo.get_latest_audit_progress(project_id),
+        )
 
     def update_project(
         self, project_id: UUID, user_id: str, payload: s.ProjectUpdateRequest
@@ -135,11 +135,12 @@ class ProjectsService:
             _abort(status.HTTP_404_NOT_FOUND, "Project preset not found.")
 
     def _populate_defaults(
-        self, project_id: UUID, user_id: str, target_days: int
+        self, project_id: UUID, user_id: str, target_days: int,
+        project_type: s.ProjectType = "obra_nueva",
     ) -> list[s.MilestoneRecord]:
         key_to_id: dict[str, UUID] = {}
         created: list[s.MilestoneRecord] = []
-        for spec in build_default_milestones(target_days):
+        for spec in build_default_milestones(target_days, project_type):
             parent_id = key_to_id[spec.depends_on_key] if spec.depends_on_key else None
             req = s.MilestoneCreateRequest(
                 name=spec.name, target_day=spec.target_day,
@@ -193,8 +194,6 @@ class ProjectsService:
         latest_audit_progress: float | None = None,
     ) -> s.ProjectDetailResponse:
         summary = calculate_project_schedule(
-            project.start_date, project.target_days, milestones, reference_date
-        )
+            project.start_date, project.target_days, milestones, reference_date)
         return s.ProjectDetailResponse.assemble(
-            project, milestones, presets, summary, latest_audit_progress
-        )
+            project, milestones, presets, summary, latest_audit_progress)

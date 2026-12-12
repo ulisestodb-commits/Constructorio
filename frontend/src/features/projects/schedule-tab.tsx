@@ -3,16 +3,11 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { AddMilestoneForm } from "@/features/projects/add-milestone-form";
 import { MilestoneRow } from "@/features/projects/milestone-row";
+import { PROJECT_TYPE_META, resolveProjectType } from "@/features/projects/status-badges";
 import { useMilestoneActions } from "@/features/projects/use-milestone-actions";
 import type { MilestoneItem, MilestoneUpdatePayload, ProjectDetail } from "@/lib/types";
 
 type PhaseFilter = "all" | "obra_gris" | "terminaciones";
-
-const PHASE_FILTERS: readonly { key: PhaseFilter; label: string }[] = [
-  { key: "all", label: "Todos" },
-  { key: "obra_gris", label: "Obra Gris" },
-  { key: "terminaciones", label: "Terminaciones" },
-];
 
 interface ScheduleTabProps {
   project: ProjectDetail;
@@ -22,11 +17,17 @@ interface ScheduleTabProps {
 
 export function ScheduleTab({ project, onProjectChange, onRefreshProject }: ScheduleTabProps) {
   const [filter, setFilter] = useState<PhaseFilter>("all");
+  const typeMeta = PROJECT_TYPE_META[resolveProjectType(project.project_type)];
   const { busy, error, onUpdate, onCreate, onDelete } = useMilestoneActions(
     project, onProjectChange, onRefreshProject
   );
   const greyWork = project.milestones.filter((m) => m.phase !== "terminaciones");
   const finishing = project.milestones.filter((m) => m.phase === "terminaciones");
+  const phaseFilters: readonly { key: PhaseFilter; label: string }[] = [
+    { key: "all", label: "Todos" },
+    { key: "obra_gris", label: typeMeta.basePhaseLabel },
+    { key: "terminaciones", label: "Terminaciones" },
+  ];
   const counts: Record<PhaseFilter, number> = {
     all: project.milestones.length,
     obra_gris: greyWork.length,
@@ -37,7 +38,7 @@ export function ScheduleTab({ project, onProjectChange, onRefreshProject }: Sche
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl border border-[#E7E5E4] bg-white p-1 shadow-2xs">
-          {PHASE_FILTERS.map(({ key, label }) => (
+          {phaseFilters.map(({ key, label }) => (
             <button key={key} type="button" onClick={() => setFilter(key)}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                 filter === key ? "bg-[#1C1917] text-white shadow-2xs" : "text-stone-600 hover:text-[#1C1917]"
@@ -55,14 +56,14 @@ export function ScheduleTab({ project, onProjectChange, onRefreshProject }: Sche
       ) : null}
       {filter !== "terminaciones" ? (
         <PhaseStepperSection
-          title="OBRA GRIS (60%)" subtitle="Estructura, envolvente e instalaciones base"
+          title={typeMeta.baseWeightLabel} subtitle={typeMeta.baseSubtitle}
           items={greyWork} stepOffset={0} allMilestones={project.milestones}
           busy={busy} onUpdate={onUpdate} onDelete={onDelete}
         />
       ) : null}
       {filter !== "obra_gris" ? (
         <PhaseStepperSection
-          title="TERMINACIONES (40%)" subtitle="Cielorrasos, aberturas, pisos, pintura y entrega"
+          title={typeMeta.finishingWeightLabel} subtitle={typeMeta.finishingSubtitle}
           items={finishing} stepOffset={greyWork.length} allMilestones={project.milestones}
           busy={busy} subtle onUpdate={onUpdate} onDelete={onDelete}
         />

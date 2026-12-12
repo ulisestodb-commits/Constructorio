@@ -3,34 +3,33 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Check, ChevronRight, FileDown, Loader2, Menu, Pencil, Plus, X } from "lucide-react";
-import { downloadAuditPdf } from "@/features/audits/audits-api";
 import { updateProject } from "@/features/projects/projects-api";
-import { formatShortDateEs } from "@/features/projects/status-badges";
-import type { AuditItem, ProjectDetail } from "@/lib/types";
+import { formatShortDateEs, PROJECT_TYPE_META, resolveProjectType } from "@/features/projects/status-badges";
+import { downloadProjectReportPdf } from "@/features/reports/report-api";
+import type { ProjectDetail } from "@/lib/types";
 
 interface ProjectHeaderProps {
   project: ProjectDetail;
-  latestAudit: AuditItem | null;
-  auditCount: number;
   onOpenMobileMenu: () => void;
   onRefreshProject: () => Promise<void>;
   onGoToUploadAudit: () => void;
 }
 
 export function ProjectHeader({
-  project, latestAudit, auditCount, onOpenMobileMenu, onRefreshProject, onGoToUploadAudit,
+  project, onOpenMobileMenu, onRefreshProject, onGoToUploadAudit,
 }: ProjectHeaderProps) {
+  const isRemodel = resolveProjectType(project.project_type) === "remodelacion";
+  const [includeMaterials, setIncludeMaterials] = useState(!isRemodel);
   const [downloading, setDownloading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
-  async function handleDownloadLatestPdf() {
-    if (!latestAudit) return;
+  async function handleDownloadReportPdf() {
     setPdfError(null);
     setDownloading(true);
     try {
-      await downloadAuditPdf(project.id, latestAudit.id, `informe-auditoria-${auditCount}.pdf`, true);
+      await downloadProjectReportPdf({ projectId: project.id, includeMaterials });
     } catch (err) {
-      setPdfError(err instanceof Error ? err.message : "No se pudo descargar el PDF.");
+      setPdfError(err instanceof Error ? err.message : "No se pudo generar el PDF.");
     } finally {
       setDownloading(false);
     }
@@ -49,15 +48,24 @@ export function ProjectHeader({
           <ProjectBreadcrumbMeta project={project} onRefreshProject={onRefreshProject} />
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] px-2.5 py-2 text-[11px] font-medium text-stone-600 select-none hover:bg-stone-100">
+            <input
+              type="checkbox"
+              checked={includeMaterials}
+              onChange={(e) => setIncludeMaterials(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-[#C2410C]"
+            />
+            Incluir materiales en PDF
+          </label>
           <button
             type="button"
-            disabled={!latestAudit || downloading}
-            onClick={() => void handleDownloadLatestPdf()}
-            title={latestAudit ? "Descargar último informe PDF" : "Cargá una auditoría para exportar PDF"}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#C2410C] bg-white px-3.5 py-2 text-xs font-semibold text-[#C2410C] transition hover:bg-[#FFF7ED] disabled:cursor-not-allowed disabled:border-stone-200 disabled:text-stone-400"
+            disabled={downloading}
+            onClick={() => void handleDownloadReportPdf()}
+            title="Descargar Historia Clínica de Obra en PDF"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#C2410C] bg-white px-3.5 py-2 text-xs font-semibold text-[#C2410C] transition hover:bg-[#FFF7ED] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
-            Descargar Informe PDF
+            {downloading ? "Generando PDF..." : "Descargar Informe PDF"}
           </button>
           <button
             type="button" onClick={onGoToUploadAudit}
@@ -80,6 +88,7 @@ function ProjectBreadcrumbMeta({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const progress = project.global_progress_percentage ?? 0;
+  const typeMeta = PROJECT_TYPE_META[resolveProjectType(project.project_type)];
 
   async function saveStartDate() {
     if (!startDate) return;
@@ -95,10 +104,13 @@ function ProjectBreadcrumbMeta({
 
   return (
     <div className="min-w-0">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-xs text-stone-500">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500">
         <Link href="/projects" className="font-medium transition hover:text-[#C2410C]">Proyectos</Link>
         <ChevronRight className="h-3.5 w-3.5 text-stone-400" />
         <span className="font-semibold text-[#1C1917]">{project.name} - {project.total_m2} m²</span>
+        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${typeMeta.badgeClassName}`}>
+          {typeMeta.label}
+        </span>
       </nav>
       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-stone-500">
         {editingDate ? (

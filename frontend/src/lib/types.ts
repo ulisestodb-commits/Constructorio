@@ -1,4 +1,5 @@
 export type ProjectStatus = "active" | "paused" | "completed" | "archived";
+export type ProjectType = "obra_nueva" | "remodelacion";
 export type MilestoneStatus = "pending" | "in_progress" | "completed";
 export type MilestonePhase = "obra_gris" | "terminaciones";
 export type ValidationType = "ai_visual" | "manual_checklist";
@@ -14,6 +15,7 @@ export interface ProjectSummary {
   total_m2: number;
   start_date: string;
   target_days: number;
+  project_type?: ProjectType;
   status: ProjectStatus;
   created_at: string | null;
   updated_at: string | null;
@@ -24,6 +26,7 @@ export interface ProjectCreatePayload {
   total_m2: number;
   start_date: string;
   target_days: number;
+  project_type: ProjectType;
   auto_populate_milestones: boolean;
 }
 

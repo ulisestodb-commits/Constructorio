@@ -1,10 +1,11 @@
-"""Standard Argentine traditional construction milestone template."""
+"""Standard Argentine residential construction milestone templates (Obra nueva & Remodelación)."""
 
 from dataclasses import dataclass
 from typing import Literal
 
 ValidationType = Literal["ai_visual", "manual_checklist"]
 MilestonePhase = Literal["obra_gris", "terminaciones"]
+ProjectType = Literal["obra_nueva", "remodelacion"]
 
 
 @dataclass(frozen=True)
@@ -31,59 +32,71 @@ class ScaledMilestoneSpec:
     depends_on_key: str | None = None
 
 
+_M = MilestoneTemplateItem
+
 DEFAULT_MILESTONE_TEMPLATE: tuple[MilestoneTemplateItem, ...] = (
-    MilestoneTemplateItem(
-        key="foundations", name="Replanteo y fundaciones", percentage=12,
-        validation_type="ai_visual", depends_on_key=None,
+    _M("foundations", "Replanteo y fundaciones", 12, "ai_visual", "obra_gris", None),
+    _M(
+        "structure_masonry", "Estructura y mampostería portante", 32,
+        "ai_visual", "obra_gris", "foundations",
     ),
-    MilestoneTemplateItem(
-        key="structure_masonry", name="Estructura y mampostería portante", percentage=32,
-        validation_type="ai_visual", depends_on_key="foundations",
+    _M("roofing", "Cubierta y techos", 42, "ai_visual", "obra_gris", "structure_masonry"),
+    _M(
+        "hidden_installations", "Instalaciones ocultas", 48,
+        "manual_checklist", "obra_gris", "roofing",
     ),
-    MilestoneTemplateItem(
-        key="roofing", name="Cubierta y techos", percentage=42,
-        validation_type="ai_visual", depends_on_key="structure_masonry",
+    _M("subfloors", "Contrapisos y carpetas", 54, "ai_visual", "obra_gris", "hidden_installations"),
+    _M("plastering", "Revoques", 60, "ai_visual", "obra_gris", "subfloors"),
+    _M("ceilings", "Cielorrasos", 68, "manual_checklist", "terminaciones", "plastering"),
+    _M("openings", "Aberturas", 76, "manual_checklist", "terminaciones", "ceilings"),
+    _M(
+        "flooring_tiling", "Pisos y revestimientos cerámicos", 84,
+        "manual_checklist", "terminaciones", "openings",
     ),
-    MilestoneTemplateItem(
-        key="hidden_installations", name="Instalaciones ocultas", percentage=48,
-        validation_type="manual_checklist", depends_on_key="roofing",
+    _M(
+        "painting_cladding", "Pintura interior y revestimiento exterior", 92,
+        "manual_checklist", "terminaciones", "flooring_tiling",
     ),
-    MilestoneTemplateItem(
-        key="subfloors", name="Contrapisos y carpetas", percentage=54,
-        validation_type="ai_visual", depends_on_key="hidden_installations",
-    ),
-    MilestoneTemplateItem(
-        key="plastering", name="Revoques", percentage=60,
-        validation_type="ai_visual", depends_on_key="subfloors",
-    ),
-    MilestoneTemplateItem(
-        key="ceilings", name="Cielorrasos", percentage=68,
-        validation_type="manual_checklist", phase="terminaciones",
-        depends_on_key="plastering",
-    ),
-    MilestoneTemplateItem(
-        key="openings", name="Aberturas", percentage=76,
-        validation_type="manual_checklist", phase="terminaciones",
-        depends_on_key="ceilings",
-    ),
-    MilestoneTemplateItem(
-        key="flooring_tiling", name="Pisos y revestimientos cerámicos", percentage=84,
-        validation_type="manual_checklist", phase="terminaciones",
-        depends_on_key="openings",
-    ),
-    MilestoneTemplateItem(
-        key="painting_cladding", name="Pintura interior y revestimiento exterior", percentage=92,
-        validation_type="manual_checklist", phase="terminaciones",
-        depends_on_key="flooring_tiling",
-    ),
-    MilestoneTemplateItem(
-        key="fixtures_electrical",
-        name="Artefactos, griferías y electricidad final",
-        percentage=100,
-        validation_type="manual_checklist", phase="terminaciones",
-        depends_on_key="painting_cladding",
+    _M(
+        "fixtures_electrical", "Artefactos, griferías y electricidad final", 100,
+        "manual_checklist", "terminaciones", "painting_cladding",
     ),
 )
+
+REMODELACION_MILESTONE_TEMPLATE: tuple[MilestoneTemplateItem, ...] = (
+    _M("demolition", "Demolición y retiro de escombros", 12, "manual_checklist", "obra_gris", None),
+    _M(
+        "masonry_partitions", "Albañilería y tabiquería", 25,
+        "manual_checklist", "obra_gris", "demolition",
+    ),
+    _M(
+        "services_installations", "Instalaciones y servicios", 38,
+        "manual_checklist", "obra_gris", "masonry_partitions",
+    ),
+    _M(
+        "plastering_screeds", "Revoques y carpetas", 50,
+        "manual_checklist", "obra_gris", "services_installations",
+    ),
+    _M(
+        "ceilings_finishing", "Cielorrasos y enlucidos", 60,
+        "manual_checklist", "terminaciones", "plastering_screeds",
+    ),
+    _M(
+        "flooring_tiling", "Pisos y revestimientos", 70,
+        "manual_checklist", "terminaciones", "ceilings_finishing",
+    ),
+    _M("openings", "Aberturas", 80, "manual_checklist", "terminaciones", "flooring_tiling"),
+    _M("painting", "Pintura", 90, "manual_checklist", "terminaciones", "openings"),
+    _M(
+        "fixtures_electrical", "Artefactos, griferías y electricidad final", 100,
+        "manual_checklist", "terminaciones", "painting",
+    ),
+)
+
+MILESTONE_TEMPLATES_BY_PROJECT_TYPE: dict[ProjectType, tuple[MilestoneTemplateItem, ...]] = {
+    "obra_nueva": DEFAULT_MILESTONE_TEMPLATE,
+    "remodelacion": REMODELACION_MILESTONE_TEMPLATE,
+}
 
 
 def scale_target_day(target_days: int, percentage: int) -> int:
@@ -93,8 +106,11 @@ def scale_target_day(target_days: int, percentage: int) -> int:
     return max(1, round((target_days * percentage) / 100))
 
 
-def build_default_milestones(target_days: int) -> list[ScaledMilestoneSpec]:
-    """Generate the 11 turnkey standard milestones scaled to the project's target_days."""
+def build_default_milestones(
+    target_days: int, project_type: ProjectType = "obra_nueva"
+) -> list[ScaledMilestoneSpec]:
+    """Generate the scaled standard milestones for the given project_type."""
+    template = MILESTONE_TEMPLATES_BY_PROJECT_TYPE[project_type]
     return [
         ScaledMilestoneSpec(
             key=item.key,
@@ -104,5 +120,5 @@ def build_default_milestones(target_days: int) -> list[ScaledMilestoneSpec]:
             phase=item.phase,
             depends_on_key=item.depends_on_key,
         )
-        for item in DEFAULT_MILESTONE_TEMPLATE
+        for item in template
     ]

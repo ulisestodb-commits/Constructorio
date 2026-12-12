@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.features.presets import schemas as ps
 from app.features.projects import materials_projection as mp
 from app.features.projects import schedule_calculator as sc
-from app.features.projects.default_milestones import MilestonePhase, ValidationType
+from app.features.projects.default_milestones import MilestonePhase, ProjectType, ValidationType
 
 ProjectStatus = Literal["active", "paused", "completed", "archived"]
 MilestoneStatus = Literal["pending", "in_progress", "completed"]
@@ -22,6 +22,7 @@ class ProjectCreateRequest(BaseModel):
     total_m2: float = Field(gt=0)
     start_date: date
     target_days: int = Field(gt=0, le=3650)
+    project_type: ProjectType = "obra_nueva"
     auto_populate_milestones: bool = True
 
 class ProjectUpdateRequest(BaseModel):
@@ -40,6 +41,7 @@ class ProjectResponse(BaseModel):
     total_m2: float = Field(gt=0)
     start_date: date
     target_days: int = Field(gt=0)
+    project_type: ProjectType = "obra_nueva"
     status: ProjectStatus
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -189,6 +191,6 @@ class ProjectDetailResponse(ProjectResponse):
             schedule_summary=ProjectScheduleSummaryResponse.from_summary(summary),
             projected_materials=mp.summarize_project_materials(presets, milestones),
             global_progress_percentage=mp.calculate_global_progress(
-                milestones, latest_audit_progress
+                milestones, latest_audit_progress, project.project_type
             ),
         )
