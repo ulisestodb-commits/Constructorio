@@ -7,14 +7,11 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
+from app.features.projects import schedule_calculator as sc
 from app.features.projects import schemas as s
 from app.features.projects.default_milestones import build_default_milestones
 from app.features.projects.materials_projection import resolve_milestone_progress_sync
 from app.features.projects.repository import DuplicateProjectPresetError, ProjectsRepository
-from app.features.projects.schedule_calculator import (
-    calculate_project_schedule,
-    validate_no_dependency_cycle,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +55,14 @@ class ProjectsService:
     def update_project(
         self, project_id: UUID, user_id: str, payload: s.ProjectUpdateRequest
     ) -> s.ProjectResponse:
-        """Update base metadata of a project (architect role required)."""
-        project = self._require_access(project_id, user_id, require_architect=True)
+        """Update base metadata of a project owned by the authenticated architect."""
+        project = self._require_access(project_id, user_id, True, not_found_if_outsider=True)
+        if str(project.user_id) != user_id:
+            _abort(status.HTTP_404_NOT_FOUND, "Project not found.")
         if not payload.model_dump(exclude_unset=True):
             return project
-        return self._repo.update_project(project_id, payload)
+        updated = self._repo.update_project(project_id, user_id, payload)
+        return updated if updated else _abort(status.HTTP_404_NOT_FOUND, "Project not found.")
 
     def create_milestone(
         self, project_id: UUID, user_id: str, payload: s.MilestoneCreateRequest
@@ -153,10 +153,11 @@ class ProjectsService:
         return created
 
     def _require_access(
-        self, project_id: UUID, user_id: str, require_architect: bool = False
+        self, project_id: UUID, user_id: str,
+        require_architect: bool = False, not_found_if_outsider: bool = False,
     ) -> s.ProjectResponse:
         found = self._repo.get_project_with_role(project_id, user_id)
-        if found is None:
+        if found is None or (not_found_if_outsider and found[1] is None):
             _abort(status.HTTP_404_NOT_FOUND, "Project not found.")
         project, role = found
         if role is None:
@@ -174,7 +175,7 @@ class ProjectsService:
             return
         if not any(m.id == parent_id for m in milestones):
             _abort(status.HTTP_400_BAD_REQUEST, "Dependency milestone not found in project.")
-        validate_no_dependency_cycle(milestones, milestone_id, parent_id)
+        sc.validate_no_dependency_cycle(milestones, milestone_id, parent_id)
 
     @staticmethod
     def _merge_sync_fields(
@@ -193,7 +194,7 @@ class ProjectsService:
         presets: list[s.ProjectPresetResponse], reference_date: date | None = None,
         latest_audit_progress: float | None = None,
     ) -> s.ProjectDetailResponse:
-        summary = calculate_project_schedule(
+        summary = sc.calculate_project_schedule(
             project.start_date, project.target_days, milestones, reference_date)
         return s.ProjectDetailResponse.assemble(
             project, milestones, presets, summary, latest_audit_progress)

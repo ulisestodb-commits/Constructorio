@@ -1,10 +1,10 @@
 """Pydantic schemas for projects, milestones, schedule projections, and project presets."""
 
 from datetime import UTC, date, datetime, time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.features.presets import schemas as ps
 from app.features.projects import materials_projection as mp
@@ -16,9 +16,12 @@ MilestoneStatus = Literal["pending", "in_progress", "completed"]
 ProjectRole = Literal["architect", "builder", "client"]
 
 
+ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=150)]
+
+
 class ProjectCreateRequest(BaseModel):
     """Payload to create a new construction project."""
-    name: str = Field(min_length=2, max_length=150)
+    name: ProjectName
     total_m2: float = Field(gt=0)
     start_date: date
     target_days: int = Field(gt=0, le=3650)
@@ -27,7 +30,7 @@ class ProjectCreateRequest(BaseModel):
 
 class ProjectUpdateRequest(BaseModel):
     """Partial payload to update a project's base metadata."""
-    name: str | None = Field(default=None, min_length=2, max_length=150)
+    name: ProjectName | None = None
     total_m2: float | None = Field(default=None, gt=0)
     start_date: date | None = None
     target_days: int | None = Field(default=None, gt=0, le=3650)

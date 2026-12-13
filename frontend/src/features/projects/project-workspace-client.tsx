@@ -11,6 +11,7 @@ import { WorkspaceSidebar, type WorkspaceTab } from "@/features/navigation/sideb
 import { listPresets } from "@/features/presets/presets-api";
 import { PresetsTab } from "@/features/presets/presets-tab";
 import { CreateProjectModal } from "@/features/projects/create-project-modal";
+import { EditProjectModal, ProjectSaveNotice } from "@/features/projects/edit-project-modal";
 import { ProjectHeader } from "@/features/projects/project-header";
 import { getProjectDetail, listProjects } from "@/features/projects/projects-api";
 import { ScheduleTab } from "@/features/projects/schedule-tab";
@@ -34,6 +35,8 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [editProjectOpen, setEditProjectOpen] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [allProjects, setAllProjects] = useState<ProjectSummary[]>([]);
   const [presets, setPresets] = useState<PresetItem[]>([]);
@@ -44,6 +47,24 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
   const refreshProjectOnly = useCallback(async () => {
     setProject(await getProjectDetail(id));
   }, [id]);
+
+  useEffect(() => {
+    if (!saveNotice) return;
+    const timer = window.setTimeout(() => setSaveNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [saveNotice]);
+
+  const handleProjectSaved = useCallback(
+    async (updated: ProjectSummary) => {
+      setAllProjects((prev) =>
+        prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+      );
+      setProject((prev) => (prev ? { ...prev, ...updated } : prev));
+      await refreshProjectOnly();
+      setSaveNotice("Proyecto actualizado correctamente.");
+    },
+    [refreshProjectOnly]
+  );
 
   useEffect(() => {
     if (!user || !id) return;
@@ -85,8 +106,10 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
           onOpenMobileMenu={() => setMobileOpen(true)}
           onRefreshProject={refreshProjectOnly}
           onGoToUploadAudit={() => setTab("audits")}
+          onEditProject={() => setEditProjectOpen(true)}
         />
         <div className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 sm:px-8">
+          {saveNotice ? <ProjectSaveNotice message={saveNotice} onDismiss={() => setSaveNotice(null)} /> : null}
           <SummaryCards
             project={project} audits={audits}
             onOpenSchedule={() => setTab("schedule")}
@@ -105,6 +128,13 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
           />
         </div>
       </div>
+      {editProjectOpen ? (
+        <EditProjectModal
+          project={project}
+          onClose={() => setEditProjectOpen(false)}
+          onSaved={handleProjectSaved}
+        />
+      ) : null}
       <CreateProjectModal
         open={newProjectOpen} onClose={() => setNewProjectOpen(false)}
         onCreated={(created) => {

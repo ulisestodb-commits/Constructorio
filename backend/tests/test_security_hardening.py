@@ -360,13 +360,13 @@ def test_anti_idor_ignores_body_user_id_and_isolates_projects_milestones_and_pre
         listed_b = client.get("/api/v1/projects", headers=headers_b)
         assert [p["id"] for p in listed_b.json()] == [pid_b]
 
-        # Direct IDOR attempts by User B on User A's resources -> 403
+        # Direct IDOR attempts by User B on User A's resources -> 403/404
         assert client.get(f"/api/v1/projects/{pid_a}", headers=headers_b).status_code == 403
         assert (
             client.patch(
                 f"/api/v1/projects/{pid_a}", headers=headers_b, json={"name": "Hijacked"}
             ).status_code
-            == 403
+            == 404
         )
         assert (
             client.patch(

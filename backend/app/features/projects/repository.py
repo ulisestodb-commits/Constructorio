@@ -23,8 +23,8 @@ class ProjectsRepository(Protocol):
         self, user_id: str, payload: s.ProjectCreateRequest
     ) -> s.ProjectResponse: ...
     def update_project(
-        self, project_id: UUID, payload: s.ProjectUpdateRequest
-    ) -> s.ProjectResponse: ...
+        self, project_id: UUID, user_id: str, payload: s.ProjectUpdateRequest
+    ) -> s.ProjectResponse | None: ...
     def list_milestones(self, project_id: UUID) -> list[s.MilestoneRecord]: ...
     def create_milestone(
         self, project_id: UUID, user_id: str, payload: s.MilestoneCreateRequest
@@ -105,11 +105,12 @@ class SupabaseProjectsRepository:
         return s.ProjectResponse.model_validate(res.data[0])
 
     def update_project(
-        self, project_id: UUID, payload: s.ProjectUpdateRequest
-    ) -> s.ProjectResponse:
+        self, project_id: UUID, user_id: str, payload: s.ProjectUpdateRequest
+    ) -> s.ProjectResponse | None:
         updates = payload.model_dump(exclude_unset=True, mode="json")
-        res = self._tbl("projects").update(updates).eq("id", str(project_id)).execute()  # type: ignore[attr-defined]
-        return s.ProjectResponse.model_validate(res.data[0])
+        q = self._tbl("projects").update(updates).eq("id", str(project_id))  # type: ignore[attr-defined]
+        res = q.eq("user_id", user_id).execute()
+        return s.ProjectResponse.model_validate(res.data[0]) if res.data else None
 
     def list_milestones(self, project_id: UUID) -> list[s.MilestoneRecord]:
         q = self._tbl("milestones").select("*").eq("project_id", str(project_id))  # type: ignore[attr-defined]

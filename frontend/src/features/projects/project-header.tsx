@@ -13,10 +13,11 @@ interface ProjectHeaderProps {
   onOpenMobileMenu: () => void;
   onRefreshProject: () => Promise<void>;
   onGoToUploadAudit: () => void;
+  onEditProject: () => void;
 }
 
 export function ProjectHeader({
-  project, onOpenMobileMenu, onRefreshProject, onGoToUploadAudit,
+  project, onOpenMobileMenu, onRefreshProject, onGoToUploadAudit, onEditProject,
 }: ProjectHeaderProps) {
   const isRemodel = resolveProjectType(project.project_type) === "remodelacion";
   const [includeMaterials, setIncludeMaterials] = useState(!isRemodel);
@@ -45,7 +46,11 @@ export function ProjectHeader({
           >
             <Menu className="h-4 w-4" />
           </button>
-          <ProjectBreadcrumbMeta project={project} onRefreshProject={onRefreshProject} />
+          <ProjectBreadcrumbMeta
+            project={project}
+            onRefreshProject={onRefreshProject}
+            onEditProject={onEditProject}
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] px-2.5 py-2 text-[11px] font-medium text-stone-600 select-none hover:bg-stone-100">
@@ -81,8 +86,8 @@ export function ProjectHeader({
 }
 
 function ProjectBreadcrumbMeta({
-  project, onRefreshProject,
-}: { project: ProjectDetail; onRefreshProject: () => Promise<void> }) {
+  project, onRefreshProject, onEditProject,
+}: { project: ProjectDetail; onRefreshProject: () => Promise<void>; onEditProject: () => void }) {
   const [editingDate, setEditingDate] = useState(false);
   const [startDate, setStartDate] = useState(project.start_date);
   const [saving, setSaving] = useState(false);
@@ -108,6 +113,15 @@ function ProjectBreadcrumbMeta({
         <Link href="/projects" className="font-medium transition hover:text-[#C2410C]">Proyectos</Link>
         <ChevronRight className="h-3.5 w-3.5 text-stone-400" />
         <span className="font-semibold text-[#1C1917]">{project.name} - {project.total_m2} m²</span>
+        <button
+          type="button"
+          onClick={onEditProject}
+          title="Editar proyecto"
+          aria-label="Editar proyecto"
+          className="inline-flex items-center rounded-md p-1 text-stone-400 transition hover:bg-[#FFF7ED] hover:text-[#C2410C]"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${typeMeta.badgeClassName}`}>
           {typeMeta.label}
         </span>

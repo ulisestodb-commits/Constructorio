@@ -92,8 +92,12 @@ class InMemoryProjectsRepository:
         self.members[(created.id, user_id)] = "architect"
         return created
 
-    def update_project(self, project_id: UUID, payload: ProjectUpdateRequest) -> ProjectResponse:
-        existing = self.projects[project_id]
+    def update_project(
+        self, project_id: UUID, user_id: str, payload: ProjectUpdateRequest
+    ) -> ProjectResponse | None:
+        existing = self.projects.get(project_id)
+        if existing is None or str(existing.user_id) != user_id:
+            return None
         updated = existing.model_copy(update=payload.model_dump(exclude_unset=True))
         self.projects[project_id] = updated
         return updated
@@ -1041,3 +1045,83 @@ def test_create_remodelacion_project_populates_9_clean_milestones_and_50_50_prog
         f"/api/v1/projects/{pid}?reference_date=2026-03-10", headers=headers
     ).json()
     assert detail_base_done["global_progress_percentage"] == 55.0
+
+
+def test_patch_project_metadata_preserves_milestones_recalculates_end_date_and_enforces_404(
+    repo_and_client: tuple[InMemoryProjectsRepository, TestClient],
+    sample_presets: tuple[PresetResponse, PresetResponse],
+) -> None:
+    """PATCH /projects/{id} validates fields, preserves progress/presets, and rejects outsiders."""
+    _, client = repo_and_client
+    global_preset, _ = sample_presets
+    owner_headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+    outsider_headers = {"Authorization": f"Bearer {_make_jwt(OUTSIDER_ID)}"}
+
+    created = client.post(
+        "/api/v1/projects",
+        headers=owner_headers,
+        json={
+            "name": "Demo constructorio",
+            "total_m2": 60.0,
+            "start_date": "2026-01-01",
+            "target_days": 100,
+        },
+    ).json()
+    pid = created["id"]
+    first_milestone_id = created["milestones"][0]["id"]
+
+    assert client.patch(
+        f"/api/v1/projects/{pid}/milestones/{first_milestone_id}",
+        headers=owner_headers,
+        json={"progress_percentage": 50},
+    ).status_code == 200
+    assert client.post(
+        f"/api/v1/projects/{pid}/presets",
+        headers=owner_headers,
+        json={"preset_id": str(global_preset.id), "estimated_quantity": 40.0},
+    ).status_code == 201
+
+    # Invalid inputs rejected with HTTP 422
+    assert client.patch(
+        f"/api/v1/projects/{pid}", headers=owner_headers, json={"name": "   "}
+    ).status_code == 422
+    assert client.patch(
+        f"/api/v1/projects/{pid}", headers=owner_headers, json={"total_m2": 0}
+    ).status_code == 422
+    assert client.patch(
+        f"/api/v1/projects/{pid}", headers=owner_headers, json={"target_days": -10}
+    ).status_code == 422
+
+    # Foreign user gets HTTP 404 (strict ownership isolation)
+    assert client.patch(
+        f"/api/v1/projects/{pid}", headers=outsider_headers, json={"name": "Ajeno"}
+    ).status_code == 404
+
+    # Valid partial update updates metadata & end date while preserving milestones/presets
+    patched = client.patch(
+        f"/api/v1/projects/{pid}",
+        headers=owner_headers,
+        json={
+            "name": "  Casa Nordelta Ampliada  ",
+            "total_m2": 95.5,
+            "target_days": 150,
+            "start_date": "2026-02-01",
+        },
+    )
+    assert patched.status_code == 200
+    body = patched.json()
+    assert body["name"] == "Casa Nordelta Ampliada"
+    assert body["total_m2"] == 95.5
+    assert body["target_days"] == 150
+    assert body["start_date"] == "2026-02-01"
+
+    detail = client.get(
+        f"/api/v1/projects/{pid}?reference_date=2026-02-05", headers=owner_headers
+    ).json()
+    assert detail["name"] == "Casa Nordelta Ampliada"
+    assert detail["total_m2"] == 95.5
+    assert detail["target_days"] == 150
+    assert detail["schedule_summary"]["planned_end_date"] == "2026-07-01"
+    assert detail["schedule_summary"]["projected_end_date"] == "2026-07-01"
+    assert detail["milestones"][0]["progress_percentage"] == 50.0
+    assert len(detail["project_presets"]) == 1
