@@ -60,10 +60,13 @@ def enforce_monthly_quota(repo: AuditsRepository, project_id: UUID, max_monthly:
 
 
 def load_previous_photo(
-    repo: AuditsRepository, prev: s.AuditResponse | None
+    repo: AuditsRepository, prev: s.AuditResponse | None, project_id: UUID | None = None
 ) -> tuple[bytes | None, str]:
-    """Download the previous audit photo bytes and infer MIME type if present."""
+    """Download the previous audit photo bytes scoped to project_id and infer MIME type."""
     if prev is None or not prev.image_url:
+        return None, "image/jpeg"
+    expected_prefix = f"{project_id or prev.project_id}/"
+    if not prev.image_url.startswith(expected_prefix):
         return None, "image/jpeg"
     ext = prev.image_url.rsplit(".", maxsplit=1)[-1].lower()
     return repo.download_photo(prev.image_url), s.EXT_TO_MIME.get(ext, "image/jpeg")

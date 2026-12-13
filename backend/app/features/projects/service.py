@@ -86,13 +86,13 @@ class ProjectsService:
             _abort(status.HTTP_404_NOT_FOUND, "Milestone not found.")
         if "depends_on_milestone_id" in payload.model_fields_set:
             self._validate_parent(milestones, milestone_id, payload.depends_on_milestone_id)
-        next_status, next_pct, completed_at, set_completed = resolve_milestone_progress_sync(
+        next_status, next_pct, done_at, set_done = resolve_milestone_progress_sync(
             target.status, target.progress_percentage, target.completed_at,
             payload.status, payload.progress_percentage, payload.completed_at,
             "completed_at" in payload.model_fields_set,
         )
         synced = self._merge_sync_fields(payload, next_status, next_pct)
-        updated = self._repo.update_milestone(milestone_id, synced, completed_at, set_completed)
+        updated = self._repo.update_milestone(project_id, milestone_id, synced, done_at, set_done)
         merged = [updated if m.id == milestone_id else m for m in milestones]
         detail = self._build_detail(project, merged, [])
         return next(m for m in detail.milestones if m.id == milestone_id)

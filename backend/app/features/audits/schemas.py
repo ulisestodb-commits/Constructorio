@@ -15,6 +15,7 @@ from app.features.presets.schemas import (
     SteelBarRequirement,
 )
 from app.integrations.gemini_vision import CATEGORY_ALIASES, PRESET_CATEGORY_KEYS
+from app.integrations.image_validator import verify_image_bytes
 
 AuditStatus = Literal["processing", "completed", "failed"]
 
@@ -150,16 +151,8 @@ EXT_TO_MIME: dict[str, str] = {
 def validate_upload_image(
     image_bytes: bytes, content_type: str | None, max_bytes: int
 ) -> tuple[str, str]:
-    """Validate uploaded photo MIME type and size, raising ValueError/OverflowError on error."""
-    mime = (content_type or "").split(";")[0].strip().lower()
-    ext = ALLOWED_MIME.get(mime)
-    if ext is None:
-        raise ValueError("Tipo MIME no soportado. Usá JPEG, PNG o WebP.")
-    if not image_bytes:
-        raise ValueError("El archivo de imagen está vacío.")
-    if len(image_bytes) > max_bytes:
-        raise OverflowError("La imagen supera el máximo de 5 MB.")
-    return ext, mime
+    """Validate uploaded photo MIME, size, magic bytes, and Pillow structure."""
+    return verify_image_bytes(image_bytes, content_type, max_bytes)
 
 
 def parse_manual_audit_inputs(

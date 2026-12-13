@@ -8,18 +8,22 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+from app.core.rate_limit import limiter, rate_limit_exceeded_handler
 from app.features.audits.router import router as audits_router
 from app.features.presets.router import router as presets_router
 from app.features.projects.router import router as projects_router
 from app.features.reports.router import router as reports_router
 
 logger = logging.getLogger("uvicorn.error")
-_DEFAULT_ALLOWED_ORIGINS = (
+PRODUCTION_ORIGIN = "https://constructorio.xendar.com.ar"
+_DEV_ALLOWED_ORIGINS = (
     "http://localhost:3000",
     "http://127.0.0.1:3000",
-    "https://constructorio.xendar.com.ar",
+    PRODUCTION_ORIGIN,
 )
 
 
@@ -31,12 +35,15 @@ class HealthResponse(BaseModel):
     environment: str
 
 
-def _resolve_cors_origins(configured: list[str]) -> list[str]:
-    """Ensure production and local Next.js origins are always permitted alongside env origins."""
-    merged = list(configured)
-    for origin in _DEFAULT_ALLOWED_ORIGINS:
-        if origin not in merged:
-            merged.append(origin)
+def _resolve_cors_origins(configured: list[str], *, is_production: bool) -> list[str]:
+    """Allow only the production frontend origin in production; strip wildcards always."""
+    if is_production:
+        return [PRODUCTION_ORIGIN]
+    merged: list[str] = []
+    for origin in [*configured, *_DEV_ALLOWED_ORIGINS]:
+        cleaned = origin.strip()
+        if cleaned and cleaned != "*" and cleaned not in merged:
+            merged.append(cleaned)
     return merged
 
 
@@ -60,15 +67,24 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
     )
 
 
-def create_app() -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and configure the FastAPI application instance."""
-    settings = get_settings()
-    application = FastAPI(title=settings.app_name)
+    resolved = settings or get_settings()
+    is_prod = resolved.is_production
+    application = FastAPI(
+        title=resolved.app_name,
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
+    )
+    application.state.limiter = limiter
     application.middleware("http")(_timing_middleware)
+    application.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
     application.add_exception_handler(Exception, _unhandled_exception_handler)
+    application.add_middleware(SlowAPIMiddleware)
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=_resolve_cors_origins(settings.cors_origins),
+        allow_origins=_resolve_cors_origins(resolved.cors_origins, is_production=is_prod),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -78,13 +94,13 @@ def create_app() -> FastAPI:
     async def health_check() -> HealthResponse:
         """Return service liveness status."""
         return HealthResponse(
-            status="ok", service=settings.app_name, environment=settings.environment
+            status="ok", service=resolved.app_name, environment=resolved.environment
         )
 
-    application.include_router(projects_router, prefix=settings.api_v1_prefix)
-    application.include_router(presets_router, prefix=settings.api_v1_prefix)
-    application.include_router(audits_router, prefix=settings.api_v1_prefix)
-    application.include_router(reports_router, prefix=settings.api_v1_prefix)
+    application.include_router(projects_router, prefix=resolved.api_v1_prefix)
+    application.include_router(presets_router, prefix=resolved.api_v1_prefix)
+    application.include_router(audits_router, prefix=resolved.api_v1_prefix)
+    application.include_router(reports_router, prefix=resolved.api_v1_prefix)
     return application
 
 

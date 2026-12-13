@@ -89,6 +89,7 @@ class PresetsService:
             match = by_name.get(default.name.strip().lower())
             if match is not None:
                 self._repo.update(
+                    user_id=user_id,
                     preset_id=match.id,
                     payload=PresetUpdateRequest(
                         category=default.category,
@@ -114,12 +115,12 @@ class PresetsService:
         existing = self._get_owned_preset(user_id=user_id, preset_id=preset_id)
         if not payload.model_dump(exclude_unset=True):
             return existing
-        return self._repo.update(preset_id=preset_id, payload=payload)
+        return self._repo.update(user_id=user_id, preset_id=preset_id, payload=payload)
 
     def delete_preset(self, user_id: str, preset_id: UUID) -> None:
         """Delete a user-owned preset while blocking global or foreign presets."""
         self._get_owned_preset(user_id=user_id, preset_id=preset_id)
-        self._repo.delete(preset_id=preset_id)
+        self._repo.delete(user_id=user_id, preset_id=preset_id)
 
     def _get_owned_preset(self, user_id: str, preset_id: UUID) -> PresetResponse:
         """Fetch preset and enforce tenant ownership (403 on global or foreign presets)."""

@@ -7,6 +7,10 @@ from uuid import UUID
 from app.features.projects.schedule_calculator import calculate_project_schedule
 from app.features.projects.schemas import MilestoneRecord, MilestoneStatus, ProjectResponse
 
+MilestoneStatusUpdater = Callable[
+    [UUID, UUID, MilestoneStatus, datetime | None, float | None], MilestoneRecord
+]
+
 MILESTONE_CATEGORY_MAP: dict[int, tuple[str, ...]] = {
     0: ("foundations",),
     1: ("structure", "masonry"),
@@ -40,10 +44,11 @@ def _resolve_next_milestone_state(
 
 
 def _apply_manual_milestone_updates(
+    project_id: UUID,
     updated: list[MilestoneRecord],
     manual_updates: dict[UUID, float] | None,
     completion_dt: datetime,
-    update_fn: Callable[[UUID, MilestoneStatus, datetime | None, float | None], MilestoneRecord],
+    update_fn: MilestoneStatusUpdater,
 ) -> list[MilestoneRecord]:
     """Apply explicit architect percentage updates to project milestones safely."""
     if not manual_updates:
@@ -64,7 +69,7 @@ def _apply_manual_milestone_updates(
             next_status, dt = "pending", None
         if next_status == target.status and abs(pct - target.progress_percentage) < 0.01:
             continue
-        saved = update_fn(target.id, next_status, dt, pct)
+        saved = update_fn(project_id, target.id, next_status, dt, pct)
         result = [saved if m.id == saved.id else m for m in result]
     return result
 
@@ -74,7 +79,7 @@ def sync_milestones_from_audit(
     milestones: list[MilestoneRecord],
     effective_progress: dict[str, float],
     audit_date: date,
-    update_fn: Callable[[UUID, MilestoneStatus, datetime | None, float | None], MilestoneRecord],
+    update_fn: MilestoneStatusUpdater,
     allow_downgrade: bool = False,
     manual_updates: dict[UUID, float] | None = None,
 ) -> None:
@@ -93,9 +98,11 @@ def sync_milestones_from_audit(
                 continue
             next_status, next_pct = resolved
             dt = (target.completed_at or completion_dt) if next_status == "completed" else None
-            saved = update_fn(target.id, next_status, dt, next_pct)
+            saved = update_fn(project.id, target.id, next_status, dt, next_pct)
             updated = [saved if m.id == saved.id else m for m in updated]
-    updated = _apply_manual_milestone_updates(updated, manual_updates, completion_dt, update_fn)
+    updated = _apply_manual_milestone_updates(
+        project.id, updated, manual_updates, completion_dt, update_fn
+    )
     calculate_project_schedule(
         project.start_date, project.target_days, updated, reference_date=audit_date
     )

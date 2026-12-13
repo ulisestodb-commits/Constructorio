@@ -40,7 +40,7 @@ class AuditsRepository(Protocol):
     ) -> s.AuditResponse | None: ...
     def delete_audit(self, project_id: UUID, audit_id: UUID) -> bool: ...
     def update_milestone_status(
-        self, milestone_id: UUID, status_value: ps.MilestoneStatus,
+        self, project_id: UUID, milestone_id: UUID, status_value: ps.MilestoneStatus,
         completed_at: datetime | None, progress_percentage: float | None = None,
     ) -> ps.MilestoneRecord: ...
 
@@ -179,7 +179,7 @@ class SupabaseAuditsRepository:
             raise AuditStorageError("No se pudo eliminar la auditoría.") from exc
 
     def update_milestone_status(
-        self, milestone_id: UUID, status_value: ps.MilestoneStatus,
+        self, project_id: UUID, milestone_id: UUID, status_value: ps.MilestoneStatus,
         completed_at: datetime | None, progress_percentage: float | None = None,
     ) -> ps.MilestoneRecord:
         updates: dict[str, object] = {
@@ -188,5 +188,8 @@ class SupabaseAuditsRepository:
         }
         if progress_percentage is not None:
             updates["progress_percentage"] = round(progress_percentage, 2)
-        res = self._tbl("milestones").update(updates).eq("id", str(milestone_id)).execute()  # type: ignore[attr-defined]
+        res = (
+            self._tbl("milestones").update(updates)  # type: ignore[attr-defined]
+            .eq("id", str(milestone_id)).eq("project_id", str(project_id)).execute()
+        )
         return ps.MilestoneRecord.model_validate(res.data[0])

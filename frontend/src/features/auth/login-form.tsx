@@ -2,20 +2,38 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Loader2, MailCheck } from "lucide-react";
+import {
+  authenticateWithEmail,
+  formatAuthError,
+  signInWithGoogle,
+  type AuthMode,
+} from "@/features/auth/auth-service";
+import { GoogleAuthButton } from "@/features/auth/google-auth-button";
 import { BrandLogoMark } from "@/features/navigation/brand-mark";
-import { getSupabaseClient } from "@/lib/supabase";
 
-type AuthMode = "login" | "register";
-
-export function LoginForm() {
+function useLoginHandlers(
+  mode: AuthMode,
+  email: string,
+  password: string,
+  setError: (v: string | null) => void,
+  setInfo: (v: string | null) => void
+) {
   const router = useRouter();
-  const [mode, setMode] = useState<AuthMode>("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  async function handleGoogleLogin() {
+    setError(null);
+    setInfo(null);
+    setGoogleLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setError(formatAuthError(err));
+      setGoogleLoading(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -23,40 +41,42 @@ export function LoginForm() {
     setInfo(null);
     setSubmitting(true);
     try {
-      const msg = await authenticateUser(mode, email, password);
-      if (msg) setInfo(msg);
+      const confirmationMsg = await authenticateWithEmail(mode, email, password);
+      if (confirmationMsg) setInfo(confirmationMsg);
       else router.replace("/projects");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo autenticar.");
+      setError(formatAuthError(err));
     } finally {
       setSubmitting(false);
     }
   }
 
+  return { submitting, googleLoading, handleGoogleLogin, handleSubmit };
+}
+
+export function LoginForm() {
+  const [mode, setMode] = useState<AuthMode>("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const { submitting, googleLoading, handleGoogleLogin, handleSubmit } = useLoginHandlers(
+    mode, email, password, setError, setInfo
+  );
+  const busy = submitting || googleLoading;
+
   return (
     <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
       <LoginBrandHeader />
-      <AuthModeTabs mode={mode} onSelect={setMode} />
+      <AuthModeTabs mode={mode} onSelect={(m) => { setMode(m); setError(null); setInfo(null); }} />
+      <GoogleAuthButton loading={googleLoading} disabled={busy} onClick={handleGoogleLogin} />
       <LoginFields
         mode={mode} email={email} password={password} error={error} info={info}
-        submitting={submitting} onEmail={setEmail} onPassword={setPassword} onSubmit={handleSubmit}
+        submitting={submitting} disabled={busy}
+        onEmail={setEmail} onPassword={setPassword} onSubmit={handleSubmit}
       />
     </div>
   );
-}
-
-async function authenticateUser(
-  mode: AuthMode, email: string, password: string
-): Promise<string | null> {
-  const supabase = getSupabaseClient();
-  if (mode === "login") {
-    const res = await supabase.auth.signInWithPassword({ email, password });
-    if (res.error) throw res.error;
-    return null;
-  }
-  const res = await supabase.auth.signUp({ email, password });
-  if (res.error) throw res.error;
-  return res.data.session ? null : "Cuenta creada. Revisá tu correo para confirmar el acceso.";
 }
 
 function LoginBrandHeader() {
@@ -91,9 +111,33 @@ function AuthModeTabs({ mode, onSelect }: { mode: AuthMode; onSelect: (m: AuthMo
   );
 }
 
+function AuthStatusBanner({ error, info }: { error: string | null; info: string | null }) {
+  if (error) {
+    return (
+      <div
+        role="alert"
+        className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800"
+      >
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+        <span>{error}</span>
+      </div>
+    );
+  }
+  if (!info) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-start gap-2 rounded-lg border border-orange-200 bg-[#FFF7ED] px-3 py-2.5 text-xs text-[#9A3412]"
+    >
+      <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#C2410C]" />
+      <span>{info}</span>
+    </div>
+  );
+}
+
 interface LoginFieldsProps {
   mode: AuthMode; email: string; password: string; error: string | null;
-  info: string | null; submitting: boolean;
+  info: string | null; submitting: boolean; disabled: boolean;
   onEmail: (v: string) => void; onPassword: (v: string) => void;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
 }
@@ -105,23 +149,22 @@ function LoginFields(p: LoginFieldsProps) {
         <label className="mb-1 block text-xs font-medium text-stone-700">Correo electrónico</label>
         <input
           type="email" required value={p.email} onChange={(e) => p.onEmail(e.target.value)}
-          placeholder="arquitecto@estudio.com"
-          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-[#C2410C]"
+          placeholder="arquitecto@estudio.com" disabled={p.disabled}
+          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-[#C2410C] disabled:bg-stone-50"
         />
       </div>
       <div>
         <label className="mb-1 block text-xs font-medium text-stone-700">Contraseña</label>
         <input
-          type="password" required minLength={6} value={p.password}
+          type="password" required minLength={6} value={p.password} disabled={p.disabled}
           onChange={(e) => p.onPassword(e.target.value)} placeholder="Mínimo 6 caracteres"
-          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-[#C2410C]"
+          className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-[#C2410C] disabled:bg-stone-50"
         />
       </div>
-      {p.error ? <p className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">{p.error}</p> : null}
-      {p.info ? <p className="rounded-md bg-[#FFF7ED] px-3 py-2 text-xs text-[#C2410C]">{p.info}</p> : null}
+      <AuthStatusBanner error={p.error} info={p.info} />
       <button
-        type="submit" disabled={p.submitting}
-        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#C2410C] py-2.5 text-sm font-medium text-white transition hover:bg-[#9A3412] disabled:opacity-60"
+        type="submit" disabled={p.disabled}
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#C2410C] py-2.5 text-sm font-medium text-white transition hover:bg-[#9A3412] disabled:cursor-not-allowed disabled:opacity-60"
       >
         {p.submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
         {p.mode === "login" ? "Ingresar" : "Crear cuenta"}

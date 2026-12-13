@@ -32,10 +32,17 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
+    gemini_max_output_tokens: int = Field(default=1000, ge=1, le=1000)
     audit_photos_bucket: str = "audit-photos"
     max_upload_size_mb: int = 5
     max_monthly_audits_per_project: int = 20
-    rate_limit_per_minute: int = 20
+    rate_limit_per_minute: int = 60
+    ai_rate_limit_per_hour: int = 10
+
+    @property
+    def is_production(self) -> bool:
+        """Return True when the service runs in production mode."""
+        return self.environment.strip().lower() == "production"
 
 
 @lru_cache

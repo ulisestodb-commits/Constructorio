@@ -75,7 +75,7 @@ class ReportsService:
             schedule_summary=detail.schedule_summary,
             milestones=detail.milestones,
             projected_materials=detail.projected_materials,
-            audits=[self._to_report_audit(item) for item in audits],
+            audits=[self._to_report_audit(project.id, item) for item in audits],
         )
 
     def _require_member(self, project_id: UUID, user_id: str) -> ProjectResponse:
@@ -89,8 +89,9 @@ class ReportsService:
             )
         return project
 
-    def _to_report_audit(self, item: AuditResponse) -> ReportAuditItem:
-        raw_bytes = self._audits.download_photo(item.image_url) if item.image_url else None
+    def _to_report_audit(self, project_id: UUID, item: AuditResponse) -> ReportAuditItem:
+        photo_url = item.image_url if (item.image_url or "").startswith(f"{project_id}/") else None
+        raw_bytes = self._audits.download_photo(photo_url) if photo_url else None
         data_url = encode_image_bytes_to_jpeg_data_url(raw_bytes)
         return ReportAuditItem(
             id=item.id,

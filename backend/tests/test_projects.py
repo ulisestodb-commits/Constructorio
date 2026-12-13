@@ -10,6 +10,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
+from app.core.rate_limit import limiter
 from app.core.security import get_jwk_client
 from app.features.presets.schemas import PresetResponse
 from app.features.projects.materials_projection import build_preset_calculation
@@ -123,12 +124,14 @@ class InMemoryProjectsRepository:
 
     def update_milestone(
         self,
+        project_id: UUID,
         milestone_id: UUID,
         payload: MilestoneUpdateRequest,
         completed_at: datetime | None,
         update_completed_at: bool,
     ) -> MilestoneRecord:
         existing = self.milestones[milestone_id]
+        assert existing.project_id == project_id
         updates = payload.model_dump(exclude_unset=True)
         if update_completed_at:
             updates["completed_at"] = completed_at
@@ -265,11 +268,13 @@ def repo_and_client(
     """Provide TestClient wired with offline ES256 JWKS and in-memory repo."""
     repo = InMemoryProjectsRepository(list(sample_presets))
     fake_jwks = FakeJWKClient()
+    limiter.reset()
     app.dependency_overrides[get_jwk_client] = lambda: fake_jwks
     app.dependency_overrides[get_projects_service] = lambda: ProjectsService(repository=repo)
     with TestClient(app) as client:
         yield repo, client
     app.dependency_overrides.clear()
+    limiter.reset()
 
 
 def test_create_project_populates_scaled_default_milestones(

@@ -11,10 +11,11 @@ from google.genai import types
 from google.genai.errors import APIError
 from pydantic import BaseModel, Field, ValidationError, create_model, field_validator
 
-from app.integrations.gemini_prompts import PROMPT_SPECS
+from app.integrations.gemini_prompts import PROMPT_SPECS, SYSTEM_INSTRUCTION
 
 logger = logging.getLogger(__name__)
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+MAX_OUTPUT_TOKENS = 1000
 PRESET_CATEGORY_KEYS = (
     "foundations", "structure", "masonry", "roofing", "subfloors", "plastering",
 )
@@ -136,10 +137,13 @@ def _build_engineering_prompt(
 class GeminiVisionClient:
     """Isolated client encapsulating Google Gemini Vision API calls."""
 
-    def __init__(self, api_key: str, model: str | None = None) -> None:
+    def __init__(
+        self, api_key: str, model: str | None = None, max_output_tokens: int = MAX_OUTPUT_TOKENS
+    ) -> None:
         self._api_key = api_key.strip()
         resolved = (model or os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)).strip()
         self._model = resolved or DEFAULT_GEMINI_MODEL
+        self._max_output_tokens = max(1, min(int(max_output_tokens), MAX_OUTPUT_TOKENS))
 
     def analyze_construction_progress(
         self, current_image_bytes: bytes, mime_type: str, previous_image_bytes: bytes | None,
@@ -162,8 +166,11 @@ class GeminiVisionClient:
         )
         parts.extend([types.Part.from_bytes(data=current_image_bytes, mime_type=mime_type), prompt])
         cfg = types.GenerateContentConfig(
+            system_instruction=SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
-            response_schema=_GeminiVisionResponse, temperature=0.2,
+            response_schema=_GeminiVisionResponse,
+            temperature=0.2,
+            max_output_tokens=self._max_output_tokens,
         )
         return self._call_model(parts, cfg)
 

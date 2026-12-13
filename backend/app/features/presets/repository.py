@@ -29,9 +29,11 @@ class PresetsRepository(Protocol):
         self, user_id: str, payloads: Sequence[PresetCreateRequest]
     ) -> list[PresetResponse]: ...
 
-    def update(self, preset_id: UUID, payload: PresetUpdateRequest) -> PresetResponse: ...
+    def update(
+        self, user_id: str, preset_id: UUID, payload: PresetUpdateRequest
+    ) -> PresetResponse: ...
 
-    def delete(self, preset_id: UUID) -> None: ...
+    def delete(self, user_id: str, preset_id: UUID) -> None: ...
 
 
 class SupabasePresetsRepository:
@@ -91,15 +93,24 @@ class SupabasePresetsRepository:
         response = self._db.table("presets").insert(records).execute()  # type: ignore[attr-defined]
         return [PresetResponse.model_validate(row) for row in response.data]
 
-    def update(self, preset_id: UUID, payload: PresetUpdateRequest) -> PresetResponse:
+    def update(
+        self, user_id: str, preset_id: UUID, payload: PresetUpdateRequest
+    ) -> PresetResponse:
         updates = payload.model_dump(exclude_unset=True, mode="json")
         response = (
             self._db.table("presets")  # type: ignore[attr-defined]
             .update(updates)
             .eq("id", str(preset_id))
+            .eq("user_id", user_id)
             .execute()
         )
         return PresetResponse.model_validate(response.data[0])
 
-    def delete(self, preset_id: UUID) -> None:
-        self._db.table("presets").delete().eq("id", str(preset_id)).execute()  # type: ignore[attr-defined]
+    def delete(self, user_id: str, preset_id: UUID) -> None:
+        (
+            self._db.table("presets")  # type: ignore[attr-defined]
+            .delete()
+            .eq("id", str(preset_id))
+            .eq("user_id", user_id)
+            .execute()
+        )

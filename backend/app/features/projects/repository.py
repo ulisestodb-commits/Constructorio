@@ -30,7 +30,7 @@ class ProjectsRepository(Protocol):
         self, project_id: UUID, user_id: str, payload: s.MilestoneCreateRequest
     ) -> s.MilestoneRecord: ...
     def update_milestone(
-        self, milestone_id: UUID, payload: s.MilestoneUpdateRequest,
+        self, project_id: UUID, milestone_id: UUID, payload: s.MilestoneUpdateRequest,
         completed_at: datetime | None, update_completed_at: bool,
     ) -> s.MilestoneRecord: ...
     def delete_milestone(self, project_id: UUID, milestone_id: UUID) -> bool: ...
@@ -74,11 +74,8 @@ class SupabaseProjectsRepository:
         return self._db.table(name)  # type: ignore[attr-defined]
 
     def _delete_by_project(self, table: str, row_id: UUID, project_id: UUID) -> bool:
-        res = (
-            self._tbl(table)  # type: ignore[attr-defined]
-            .delete().eq("id", str(row_id)).eq("project_id", str(project_id)).execute()
-        )
-        return bool(res.data)
+        q = self._tbl(table).delete().eq("id", str(row_id))  # type: ignore[attr-defined]
+        return bool(q.eq("project_id", str(project_id)).execute().data)
 
     def list_projects_for_user(self, user_id: str) -> list[s.ProjectResponse]:
         res = (
@@ -129,7 +126,7 @@ class SupabaseProjectsRepository:
         return s.MilestoneRecord.model_validate(res.data[0])
 
     def update_milestone(
-        self, milestone_id: UUID, payload: s.MilestoneUpdateRequest,
+        self, project_id: UUID, milestone_id: UUID, payload: s.MilestoneUpdateRequest,
         completed_at: datetime | None, update_completed_at: bool,
     ) -> s.MilestoneRecord:
         updates = payload.model_dump(exclude_unset=True, mode="json")
@@ -137,7 +134,8 @@ class SupabaseProjectsRepository:
             updates["completed_at"] = completed_at.isoformat() if completed_at else None
         else:
             updates.pop("completed_at", None)
-        res = self._tbl("milestones").update(updates).eq("id", str(milestone_id)).execute()  # type: ignore[attr-defined]
+        q = self._tbl("milestones").update(updates).eq("id", str(milestone_id))  # type: ignore[attr-defined]
+        res = q.eq("project_id", str(project_id)).execute()
         return s.MilestoneRecord.model_validate(res.data[0])
 
     def delete_milestone(self, project_id: UUID, milestone_id: UUID) -> bool:

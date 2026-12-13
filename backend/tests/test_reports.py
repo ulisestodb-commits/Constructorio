@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from app.core.rate_limit import limiter
 from app.core.security import get_jwk_client
 from app.features.audits.schemas import AuditMaterialsSummary, AuditResponse
 from app.features.presets.schemas import PresetResponse
@@ -152,11 +153,13 @@ def report_client() -> Generator[
     audits_repo.audits[newer.id] = newer
 
     service = ReportsService(projects_repository=proj_repo, audits_repository=audits_repo)
+    limiter.reset()
     app.dependency_overrides[get_jwk_client] = lambda: _FakeJWKClient()
     app.dependency_overrides[get_reports_service] = lambda: service
     with TestClient(app) as client:
         yield proj_repo, audits_repo, client, project_id
     app.dependency_overrides.clear()
+    limiter.reset()
 
 
 def test_report_data_returns_real_progress_above_60_newest_first_audits_and_jpeg_data_url(

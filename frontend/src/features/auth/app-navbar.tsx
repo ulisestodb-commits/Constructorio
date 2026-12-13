@@ -7,6 +7,8 @@ import { LogOut } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-context";
 import { BrandLogoMark } from "@/features/navigation/brand-mark";
 
+const HIDDEN_NAVBAR_PATHS = new Set(["/login", "/privacidad", "/terminos"]);
+
 export function AppNavbar() {
   const { user, signOut } = useAuth();
   const [mounted, setMounted] = useState(false);
@@ -18,8 +20,14 @@ export function AppNavbar() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  // Hide top navbar on login and inside project workspace (which uses the collapsible sidebar)
-  if (pathname === "/login" || /^\/projects\/[^/]+/.test(pathname)) return null;
+  // Hide top navbar on auth, legal, and workspace pages (workspace uses the collapsible sidebar)
+  if (
+    HIDDEN_NAVBAR_PATHS.has(pathname) ||
+    pathname.startsWith("/auth/") ||
+    /^\/projects\/[^/]+/.test(pathname)
+  ) {
+    return null;
+  }
   const visibleUser = mounted ? user : null;
 
   return (

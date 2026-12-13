@@ -49,7 +49,7 @@ class AuditsService:
         prev = self._repo.get_latest_completed_audit(
             project_id, on_or_before=audit_date or date.today()
         )
-        prev_bytes, prev_mime = g.load_previous_photo(self._repo, prev)
+        prev_bytes, prev_mime = g.load_previous_photo(self._repo, prev, project.id)
         prev_cats = prev.calculated_materials_json.category_progress if prev else None
         ctx = f"{project.name} ({project.total_m2} m2, inicio {project.start_date})"
         try:
@@ -170,7 +170,7 @@ class AuditsService:
                 g.abort(status.HTTP_404_NOT_FOUND, "Audit not found.")
         except AuditStorageError as exc:
             g.abort(status.HTTP_502_BAD_GATEWAY, str(exc))
-        if audit.image_url:
+        if audit.image_url and audit.image_url.startswith(f"{project_id}/"):
             self._repo.delete_photo(audit.image_url)
 
     def generate_report_pdf(

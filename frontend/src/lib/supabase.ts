@@ -20,6 +20,13 @@ export function getSupabaseClient(): SupabaseClient {
       "Falta configurar NEXT_PUBLIC_SUPABASE_URL y NEXT_PUBLIC_SUPABASE_ANON_KEY."
     );
   }
-  cachedClient = createClient(url, anonKey);
+  cachedClient = createClient(url, anonKey, {
+    auth: {
+      flowType: "pkce",
+      detectSessionInUrl: true,
+      persistSession: true,
+      autoRefreshToken: true,
+    },
+  });
   return cachedClient;
 }

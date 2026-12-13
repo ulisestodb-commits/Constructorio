@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.core.rate_limit import limiter
 from app.core.security import AuthenticatedUser, get_current_user, get_jwk_client
 from app.features.presets.router import get_presets_service
 from app.features.presets.schemas import (
@@ -81,15 +82,21 @@ class InMemoryPresetsRepository:
     ) -> list[PresetResponse]:
         return [self.create(user_id=user_id, payload=p) for p in payloads]
 
-    def update(self, preset_id: UUID, payload: PresetUpdateRequest) -> PresetResponse:
+    def update(
+        self, user_id: str, preset_id: UUID, payload: PresetUpdateRequest
+    ) -> PresetResponse:
         existing = self._items[preset_id]
+        assert str(existing.user_id) == user_id
         updated = existing.model_copy(
             update={**payload.model_dump(exclude_unset=True), "updated_at": datetime.now(tz=UTC)}
         )
         self._items[preset_id] = updated
         return updated
 
-    def delete(self, preset_id: UUID) -> None:
+    def delete(self, user_id: str, preset_id: UUID) -> None:
+        existing = self._items.get(preset_id)
+        if existing is not None:
+            assert str(existing.user_id) == user_id
         self._items.pop(preset_id, None)
 
 
@@ -160,6 +167,7 @@ def api_client(
     repo = InMemoryPresetsRepository(list(seed_data))
     fake_jwks = FakeJWKClient()
 
+    limiter.reset()
     app.dependency_overrides[get_jwk_client] = lambda: fake_jwks
     app.dependency_overrides[get_presets_service] = lambda: PresetsService(repository=repo)
 
@@ -167,6 +175,7 @@ def api_client(
         yield client
 
     app.dependency_overrides.clear()
+    limiter.reset()
 
 
 def test_calculate_material_consumption_without_waste() -> None:
