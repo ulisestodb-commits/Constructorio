@@ -1,7 +1,7 @@
 import { StyleSheet } from "@react-pdf/renderer";
 
 export const REPORT_COLORS = {
-  charcoal: "#1C1917",
+  charcoal: "#1A1918",
   charcoalSoft: "#292524",
   terracotta: "#C2410C",
   terracottaLight: "#FFF7ED",

@@ -63,7 +63,9 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
   }, [user, id]);
 
   if (authLoading || !user || loading) return <p className="p-10 text-center text-sm text-stone-500">Cargando obra...</p>;
-  if (error || !project) return <WorkspaceError message={error ?? "Obra no encontrada."} />;
+  if (error || !project) {
+    return <WorkspaceError message={error ?? "Obra no encontrada o sin permisos de acceso."} />;
+  }
 
   const userEmail = user.email ?? "";
   const userName = deriveDisplayName(userEmail, user.user_metadata);

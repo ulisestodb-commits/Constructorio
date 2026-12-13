@@ -62,7 +62,7 @@ function SidebarHeader({
   return (
     <div className="flex h-16 items-center justify-between border-b border-stone-800/90 px-3.5">
       <Link href="/projects" className="flex items-center gap-2.5 overflow-hidden">
-        <BrandLogoMark size="sm" />
+        <BrandLogoMark surface="dark" size="sm" />
         {!collapsed ? <span className="truncate text-base font-semibold tracking-tight text-white">Constructorio</span> : null}
       </Link>
       <button type="button" onClick={onToggle} title={collapsed ? "Expandir barra" : "Colapsar barra"}

@@ -1,4 +1,4 @@
-import { Path, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
+import { Image, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { PROJECT_TYPE_META, resolveProjectType } from "@/features/projects/status-badges";
 import { formatDateAr, REPORT_COLORS, reportStyles } from "@/features/reports/report-styles";
 import type { ProjectReportData } from "@/features/reports/report-types";
@@ -17,8 +17,9 @@ const s = StyleSheet.create({
   bannerTop: {
     flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8,
   },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  brandText: { fontSize: 10, fontFamily: "Helvetica-Bold", color: REPORT_COLORS.white, letterSpacing: 1 },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  brandLogo: { width: 22, height: 22, objectFit: "contain" },
+  brandText: { fontSize: 11, fontFamily: "Helvetica-Bold", color: REPORT_COLORS.white, letterSpacing: 0.8 },
   issueDate: { fontSize: 7.5, color: "#D6D3D1" },
   titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", gap: 8 },
   projectName: { fontSize: 15, fontFamily: "Helvetica-Bold", color: REPORT_COLORS.white },
@@ -43,20 +44,13 @@ const s = StyleSheet.create({
   statusText: { fontSize: 8, fontFamily: "Helvetica-Bold" },
 });
 
-function BrandMark() {
-  return (
-    <Svg width={16} height={16} viewBox="0 0 24 24">
-      <Rect x={2} y={3} width={9} height={5} rx={1} fill={REPORT_COLORS.terracotta} />
-      <Rect x={13} y={3} width={9} height={5} rx={1} fill="#EA580C" />
-      <Rect x={2} y={10} width={14} height={5} rx={1} fill="#EA580C" />
-      <Path d="M18 10 H22 V15 H18 Z" fill={REPORT_COLORS.terracotta} />
-      <Rect x={2} y={17} width={9} height={4} rx={1} fill={REPORT_COLORS.terracotta} />
-      <Rect x={13} y={17} width={9} height={4} rx={1} fill="#F97316" />
-    </Svg>
-  );
-}
-
-export function ReportHeader({ data }: { data: ProjectReportData }) {
+export function ReportHeader({
+  data,
+  logoDataUrl,
+}: {
+  data: ProjectReportData;
+  logoDataUrl?: string | null;
+}) {
   const typeMeta = PROJECT_TYPE_META[resolveProjectType(data.project_type)];
   const badge = SCHEDULE_BADGE[data.schedule_summary.schedule_status] ?? SCHEDULE_BADGE.on_track;
   const pct = Math.max(0, Math.min(100, data.global_progress_percentage));
@@ -67,7 +61,10 @@ export function ReportHeader({ data }: { data: ProjectReportData }) {
       <View style={s.banner}>
         <View style={s.bannerTop}>
           <View style={s.brandRow}>
-            <BrandMark />
+            {logoDataUrl ? (
+              // eslint-disable-next-line jsx-a11y/alt-text
+              <Image src={logoDataUrl} style={s.brandLogo} />
+            ) : null}
             <Text style={s.brandText}>CONSTRUCTORIO</Text>
           </View>
           <Text style={s.issueDate}>Informe emitido: {formatDateAr(data.generated_at)}</Text>

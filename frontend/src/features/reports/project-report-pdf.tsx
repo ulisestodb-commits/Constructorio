@@ -9,7 +9,8 @@ import type { ProjectReportData } from "@/features/reports/report-types";
 
 export function buildProjectReportDocument(
   data: ProjectReportData,
-  includeMaterials: boolean
+  includeMaterials: boolean,
+  logoDataUrl?: string | null
 ): ReactElement<DocumentProps> {
   return (
     <Document
@@ -18,7 +19,7 @@ export function buildProjectReportDocument(
       subject="Historia Clínica de Obra"
     >
       <Page size="A4" style={reportStyles.page}>
-        <ReportHeader data={data} />
+        <ReportHeader data={data} logoDataUrl={logoDataUrl} />
         <ReportMilestones milestones={data.milestones} projectType={data.project_type} />
         <ReportMaterials summary={data.projected_materials} includeMaterials={includeMaterials} />
         <ReportTimeline audits={data.audits} />

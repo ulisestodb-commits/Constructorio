@@ -10,10 +10,43 @@ const inter = Inter({
   subsets: ["latin"],
 });
 
+const SITE_TITLE = "Constructorio | Gestión Técnica de Obras";
+const SITE_DESCRIPTION =
+  "Plataforma de seguimiento de obra, hitos, cómputo de materiales y auditoría visual.";
+
 export const metadata: Metadata = {
-  title: "Constructorio | Gestión Técnica de Obras",
-  description:
-    "Plataforma de seguimiento de obra, hitos, cómputo de materiales y auditoría visual.",
+  metadataBase: new URL("https://constructorio.xendar.com.ar"),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/logo-icon.png", type: "image/png" },
+    ],
+    shortcut: "/favicon.ico",
+    apple: [{ url: "/logo-square.jpg", sizes: "180x180", type: "image/jpeg" }],
+  },
+  openGraph: {
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    siteName: "Constructorio",
+    locale: "es_AR",
+    type: "website",
+    images: [
+      {
+        url: "/logo-square.jpg",
+        width: 2048,
+        height: 2048,
+        alt: "Constructorio",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ["/logo-square.jpg"],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

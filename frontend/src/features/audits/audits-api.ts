@@ -4,11 +4,19 @@ import type { AuditItem, AuditUpdatePayload } from "@/lib/types";
 
 const AUDIT_PHOTOS_BUCKET = "audit-photos";
 
+export const AI_RATE_LIMIT_MESSAGE =
+  "Alcanzaste el límite de análisis con IA por hora. Podés completar el parte manualmente o volver a intentar más tarde.";
+
 const UPLOAD_ERROR_MESSAGES: Record<number, string> = {
   400: "Datos o archivo inválidos. Verificá el parte técnico o la imagen (JPEG, PNG o WebP).",
   413: "La imagen supera el límite máximo de 5 MB.",
   429: "Se alcanzó el límite de consultas o auditorías permitidas.",
   502: "El motor de IA no pudo analizar la imagen. Intentá nuevamente.",
+};
+
+const AI_PREVIEW_ERROR_MESSAGES: Record<number, string> = {
+  ...UPLOAD_ERROR_MESSAGES,
+  429: AI_RATE_LIMIT_MESSAGE,
 };
 
 export interface AuditPreviewDraft {
@@ -61,8 +69,8 @@ export async function analyzeAuditPreview(
       { method: "POST", body: formData }
     );
   } catch (err) {
-    if (err instanceof ApiError && UPLOAD_ERROR_MESSAGES[err.status]) {
-      throw new ApiError(err.status, UPLOAD_ERROR_MESSAGES[err.status]);
+    if (err instanceof ApiError && AI_PREVIEW_ERROR_MESSAGES[err.status]) {
+      throw new ApiError(err.status, AI_PREVIEW_ERROR_MESSAGES[err.status]);
     }
     throw err;
   }

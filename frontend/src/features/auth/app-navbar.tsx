@@ -31,11 +31,11 @@ export function AppNavbar() {
   const visibleUser = mounted ? user : null;
 
   return (
-    <header className="border-b border-stone-800 bg-[#1C1917] text-white shadow-xs">
+    <header className="border-b border-stone-800 bg-[#1A1918] text-white shadow-xs">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
         <div className="flex items-center gap-6">
           <Link href="/projects" className="flex items-center gap-2.5 font-semibold tracking-tight">
-            <BrandLogoMark />
+            <BrandLogoMark surface="dark" size="md" />
             <span className="text-base text-white">Constructorio</span>
           </Link>
           {visibleUser ? (

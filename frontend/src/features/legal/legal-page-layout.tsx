@@ -29,7 +29,7 @@ export function LegalPageLayout({
       <header className="border-b border-stone-200 bg-white">
         <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5 font-semibold tracking-tight">
-            <BrandLogoMark />
+            <BrandLogoMark surface="light" size="md" />
             <span className="text-base text-[#1C1917]">Constructorio</span>
           </Link>
           <Link

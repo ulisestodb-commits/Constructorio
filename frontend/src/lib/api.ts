@@ -24,11 +24,17 @@ async function getAccessToken(): Promise<string> {
   return data.session.access_token;
 }
 
+const TRANSLATED_API_MESSAGES: Readonly<Record<string, string>> = {
+  "Project not found.": "Obra no encontrada o sin permisos de acceso.",
+  "Project access denied.": "Obra no encontrada o sin permisos de acceso.",
+};
+
 async function parseErrorMessage(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: unknown };
     if (typeof body.detail === "string" && body.detail.trim()) {
-      return body.detail;
+      const detail = body.detail.trim();
+      return TRANSLATED_API_MESSAGES[detail] ?? detail;
     }
   } catch {
     return `Error HTTP ${response.status}`;

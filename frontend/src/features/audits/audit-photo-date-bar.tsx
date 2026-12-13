@@ -2,7 +2,7 @@
 
 import type { ChangeEvent } from "react";
 import Image from "next/image";
-import { Camera, Loader2, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Camera, Loader2, Sparkles, X } from "lucide-react";
 
 interface AuditPhotoDateBarProps {
   webpFile: File | null;
@@ -12,6 +12,7 @@ interface AuditPhotoDateBarProps {
   analyzing: boolean;
   submitting: boolean;
   aiDraftApplied: boolean;
+  aiRateLimitAlert: string | null;
   onDateChange: (val: string) => void;
   onFileChange: (e: ChangeEvent<HTMLInputElement>) => Promise<void>;
   onClearPhoto: () => void;
@@ -53,6 +54,15 @@ export function AuditPhotoDateBar(p: AuditPhotoDateBarProps) {
           </div>
         ) : null}
       </div>
+      {p.aiRateLimitAlert ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <span>{p.aiRateLimitAlert}</span>
+        </div>
+      ) : null}
       {p.previewUrl ? (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="relative h-48 w-full overflow-hidden rounded-xl border border-[#E7E5E4] bg-stone-100 sm:max-w-sm">

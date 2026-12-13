@@ -3,7 +3,12 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { AuditPhotoDateBar } from "@/features/audits/audit-photo-date-bar";
-import { analyzeAuditPreview, createAudit } from "@/features/audits/audits-api";
+import {
+  AI_RATE_LIMIT_MESSAGE,
+  analyzeAuditPreview,
+  createAudit,
+} from "@/features/audits/audits-api";
+import { ApiError } from "@/lib/api";
 import {
   buildCategoryProgressMap,
   CategoryProgressGrid,
@@ -44,6 +49,7 @@ function useAuditUploadState(
   const [compressing, setCompressing] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [aiRateLimitAlert, setAiRateLimitAlert] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
@@ -60,7 +66,7 @@ function useAuditUploadState(
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const raw = event.target.files?.[0];
     if (!raw) return;
-    setError(null); setAiDraftApplied(false); setCompressing(true);
+    setError(null); setAiRateLimitAlert(null); setAiDraftApplied(false); setCompressing(true);
     try {
       const compressed = await compressImageToWebp(raw);
       setWebpFile(compressed);
@@ -71,7 +77,7 @@ function useAuditUploadState(
 
   async function handleAnalyzeWithAi() {
     if (!webpFile) return;
-    setError(null); setAnalyzing(true);
+    setError(null); setAiRateLimitAlert(null); setAnalyzing(true);
     try {
       const draft = await analyzeAuditPreview(projectId, webpFile, auditDate);
       setSummary(draft.ai_summary);
@@ -79,8 +85,13 @@ function useAuditUploadState(
         setCatOverrides(buildCategoryProgressMap(draft.category_progress));
       }
       setAiDraftApplied(true);
-    } catch (err) { setError(err instanceof Error ? err.message : "No se pudo analizar la foto con IA."); }
-    finally { setAnalyzing(false); }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        setAiRateLimitAlert(AI_RATE_LIMIT_MESSAGE);
+      } else {
+        setError(err instanceof Error ? err.message : "No se pudo analizar la foto con IA.");
+      }
+    } finally { setAnalyzing(false); }
   }
 
   async function handleSubmit() {
@@ -94,7 +105,7 @@ function useAuditUploadState(
       });
       onUploaded(created);
       setWebpFile(null); setPreviewUrl(null); setSummary("");
-      setCatOverrides({}); setOtherOverrides({}); setAiDraftApplied(false);
+      setCatOverrides({}); setOtherOverrides({}); setAiDraftApplied(false); setAiRateLimitAlert(null);
     } catch (err) { setError(err instanceof Error ? err.message : "No se pudo guardar la auditoría."); }
     finally { setSubmitting(false); }
   }
@@ -106,11 +117,14 @@ function useAuditUploadState(
 
   return {
     webpFile, previewUrl, auditDate, setAuditDate, summary, setSummary,
-    categoryValues, otherValues, aiDraftApplied, compressing, analyzing, submitting, error,
+    categoryValues, otherValues, aiDraftApplied, aiRateLimitAlert,
+    compressing, analyzing, submitting, error,
     setCategoryValue,
     setOtherValue: (id: string, val: number) => setOtherOverrides((p) => ({ ...p, [id]: val })),
     handleFileChange, handleAnalyzeWithAi, handleSubmit,
-    clearPhoto: () => { setWebpFile(null); setPreviewUrl(null); setAiDraftApplied(false); },
+    clearPhoto: () => {
+      setWebpFile(null); setPreviewUrl(null); setAiDraftApplied(false); setAiRateLimitAlert(null);
+    },
   };
 }
 
@@ -137,7 +151,8 @@ export function AuditUploadCard({
         <AuditPhotoDateBar
           webpFile={s.webpFile} previewUrl={s.previewUrl} auditDate={s.auditDate}
           compressing={s.compressing} analyzing={s.analyzing} submitting={s.submitting}
-          aiDraftApplied={s.aiDraftApplied} onDateChange={s.setAuditDate}
+          aiDraftApplied={s.aiDraftApplied} aiRateLimitAlert={s.aiRateLimitAlert}
+          onDateChange={s.setAuditDate}
           onFileChange={s.handleFileChange} onClearPhoto={s.clearPhoto}
           onAnalyze={() => void s.handleAnalyzeWithAi()}
         />

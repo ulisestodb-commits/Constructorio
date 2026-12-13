@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Loader2, MailCheck } from "lucide-react";
 import {
@@ -10,7 +11,6 @@ import {
   type AuthMode,
 } from "@/features/auth/auth-service";
 import { GoogleAuthButton } from "@/features/auth/google-auth-button";
-import { BrandLogoMark } from "@/features/navigation/brand-mark";
 
 function useLoginHandlers(
   mode: AuthMode,
@@ -81,12 +81,21 @@ export function LoginForm() {
 
 function LoginBrandHeader() {
   return (
-    <div className="mb-6 flex items-center gap-3">
-      <BrandLogoMark />
-      <div>
-        <h1 className="text-xl font-semibold text-[#1C1917]">Constructorio</h1>
-        <p className="text-xs text-stone-500">Dirección Técnica y Control de Obra</p>
+    <div className="mb-6 flex flex-col items-center text-center">
+      <div className="h-28 w-28 overflow-hidden rounded-2xl bg-[#1A1918] shadow-sm sm:h-32 sm:w-32">
+        <Image
+          src="/logo-square.jpg"
+          alt="Constructorio"
+          width={160}
+          height={160}
+          priority
+          className="h-full w-full object-contain"
+        />
       </div>
+      <h1 className="sr-only">Constructorio</h1>
+      <p className="mt-3 text-xs font-medium text-stone-500">
+        Dirección Técnica y Control de Obra
+      </p>
     </div>
   );
 }
