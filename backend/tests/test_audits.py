@@ -152,6 +152,7 @@ class InMemoryAuditsRepository:
         return sorted(
             items,
             key=lambda item: (item.audit_date or item.created_at.date(), item.created_at),
+            reverse=True,
         )
 
     def get_latest_completed_audit(
@@ -163,7 +164,7 @@ class InMemoryAuditsRepository:
             if a.status == "completed"
             and (on_or_before is None or (a.audit_date or a.created_at.date()) <= on_or_before)
         ]
-        return completed[-1] if completed else None
+        return completed[0] if completed else None
 
     def get_audit(self, project_id: UUID, audit_id: UUID) -> AuditResponse | None:
         audit = self.audits.get(audit_id)
@@ -810,7 +811,7 @@ def test_audit_mesh_panels_chronological_audit_date_and_pdf_date_only() -> None:
     )
     assert earlier.previous_audit_id is None
     assert earlier.calculated_materials_json.category_deltas["foundations"] == 40.0
-    assert [a.id for a in service.list_audits(project_id, ARCHITECT_ID)] == [earlier.id, later.id]
+    assert [a.id for a in service.list_audits(project_id, ARCHITECT_ID)] == [later.id, earlier.id]
 
     pdf_bytes = service.generate_report_pdf(project_id, later.id, ARCHITECT_ID)
     assert pdf_bytes.startswith(b"%PDF-")
@@ -1402,3 +1403,61 @@ def test_analyze_preview_does_not_persist_and_post_audit_with_photo_skips_ai(
     assert saved["progress_percentage"] == 16.2
     assert len(repo.audits) == 1
     assert len(vision.calls) == 1  # Still 1: POST /audits did NOT call Gemini Vision
+
+
+def test_list_audits_returns_newest_first_and_queries_supabase_descending(
+    audit_env: tuple[InMemoryAuditsRepository, FakeVisionAnalyzer, TestClient, UUID],
+) -> None:
+    """GET /audits returns newest-first order and Supabase query uses desc=True."""
+    from app.features.audits.repository import SupabaseAuditsRepository
+
+    _, _, client, pid = audit_env
+    headers = {"Authorization": f"Bearer {_make_jwt(ARCHITECT_ID)}"}
+
+    oldest = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={"audit_date": "2026-03-01", "ai_summary": "Primera auditoría."},
+    )
+    same_day_first = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={"audit_date": "2026-03-15", "ai_summary": "Segunda auditoría (mañana)."},
+    )
+    same_day_second = client.post(
+        f"/api/v1/projects/{pid}/audits",
+        headers=headers,
+        data={"audit_date": "2026-03-15", "ai_summary": "Tercera auditoría (tarde)."},
+    )
+    assert oldest.status_code == 201
+    assert same_day_first.status_code == 201
+    assert same_day_second.status_code == 201
+
+    listed = client.get(f"/api/v1/projects/{pid}/audits", headers=headers)
+    assert listed.status_code == 200
+    ids = [item["id"] for item in listed.json()]
+    assert ids == [same_day_second.json()["id"], same_day_first.json()["id"], oldest.json()["id"]]
+
+    order_calls: list[tuple[str, bool]] = []
+
+    class _FakeQuery:
+        def select(self, _cols: str) -> "_FakeQuery":
+            return self
+
+        def eq(self, _col: str, _val: str) -> "_FakeQuery":
+            return self
+
+        def order(self, col: str, desc: bool = False) -> "_FakeQuery":
+            order_calls.append((col, desc))
+            return self
+
+        def execute(self) -> SimpleNamespace:
+            return SimpleNamespace(data=[])
+
+    class _FakeDb:
+        def table(self, _name: str) -> _FakeQuery:
+            return _FakeQuery()
+
+    supa_repo = SupabaseAuditsRepository(_FakeDb())
+    assert supa_repo.list_audits(pid) == []
+    assert order_calls == [("audit_date", True), ("created_at", True)]

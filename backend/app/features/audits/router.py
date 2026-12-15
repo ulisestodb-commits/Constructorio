@@ -107,7 +107,7 @@ async def list_audits(
     current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     service: Annotated[AuditsService, Depends(get_audits_service)],
 ) -> list[AuditResponse]:
-    """List chronological site audits for a project."""
+    """List site audits newest-first for a project."""
     return service.list_audits(project_id=project_id, user_id=current_user.user_id)
 
 

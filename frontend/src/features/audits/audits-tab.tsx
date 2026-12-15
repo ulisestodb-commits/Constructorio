@@ -6,12 +6,12 @@ import { AuditCard } from "@/features/audits/audit-card";
 import { AuditUploadCard } from "@/features/audits/audit-upload-card";
 import type { AuditItem, MilestoneItem, ProjectType } from "@/lib/types";
 
-export function sortAuditsChronologically(items: AuditItem[]): AuditItem[] {
+export function sortAuditsNewestFirst(items: AuditItem[]): AuditItem[] {
   return [...items].sort((a, b) => {
     const da = a.audit_date ?? a.created_at.slice(0, 10);
     const db = b.audit_date ?? b.created_at.slice(0, 10);
-    if (da !== db) return da.localeCompare(db);
-    return a.created_at.localeCompare(b.created_at);
+    if (da !== db) return db.localeCompare(da);
+    return b.created_at.localeCompare(a.created_at);
   });
 }
 
@@ -34,7 +34,7 @@ export function AuditsTab({
 }: AuditsTabProps) {
   const [reviewingId, setReviewingId] = useState<string | null>(null);
 
-  const latestAudit = audits.length ? audits[audits.length - 1] : null;
+  const latestAudit = audits[0] ?? null;
 
   return (
     <div className="space-y-6">
@@ -44,7 +44,7 @@ export function AuditsTab({
         milestones={milestones}
         latestAudit={latestAudit}
         onUploaded={(created) => {
-          onAuditsChange((prev) => sortAuditsChronologically([...prev, created]));
+          onAuditsChange((prev) => sortAuditsNewestFirst([created, ...prev]));
           if (onAuditChanged) void onAuditChanged();
         }}
       />
@@ -55,7 +55,7 @@ export function AuditsTab({
         reviewingId={reviewingId}
         onUpdated={(updated) => {
           onAuditsChange((prev) =>
-            sortAuditsChronologically(prev.map((item) => (item.id === updated.id ? updated : item)))
+            sortAuditsNewestFirst(prev.map((item) => (item.id === updated.id ? updated : item)))
           );
           setReviewingId((curr) => (curr === updated.id ? null : curr));
           if (onAuditChanged) void onAuditChanged();
@@ -98,7 +98,7 @@ function AuditsGallery({
           audit={audit}
           projectType={projectType}
           milestones={milestones}
-          index={idx}
+          index={audits.length - 1 - idx}
           isNewReview={audit.id === reviewingId}
           onUpdated={onUpdated}
           onReviewClosed={() => onReviewClosed(audit.id)}

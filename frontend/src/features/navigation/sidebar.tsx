@@ -35,8 +35,10 @@ export function WorkspaceSidebar(p: WorkspaceSidebarProps) {
         <div aria-hidden="true" onClick={p.onCloseMobile}
           className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] lg:hidden" />
       ) : null}
-      <aside className={`fixed inset-y-0 left-0 z-40 flex w-[264px] flex-col border-r border-stone-800 bg-[#1C1917] text-stone-100 transition-all duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${widthClass} ${
-        p.mobileOpen ? "translate-x-0" : "-translate-x-full"
+      <aside
+        aria-hidden={!p.mobileOpen ? undefined : false}
+        className={`fixed inset-y-0 left-0 z-40 flex w-[264px] flex-col border-r border-stone-800 bg-[#1C1917] text-stone-100 transition-all duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:pointer-events-auto lg:visible ${widthClass} ${
+        p.mobileOpen ? "translate-x-0 pointer-events-auto visible" : "-translate-x-full pointer-events-none invisible"
       }`}>
         <SidebarHeader collapsed={p.collapsed} onToggle={p.onToggleCollapse} onCloseMobile={p.onCloseMobile} />
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">

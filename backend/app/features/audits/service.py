@@ -34,7 +34,7 @@ class AuditsService:
         self._max_monthly_audits = max_monthly_audits
 
     def list_audits(self, project_id: UUID, user_id: str) -> list[s.AuditResponse]:
-        """List chronological site audits for a project member."""
+        """List site audits newest-first for a project member."""
         g.require_project_access(self._repo, project_id, user_id)
         return self._repo.list_audits(project_id)
 

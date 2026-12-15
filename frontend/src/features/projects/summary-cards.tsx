@@ -35,7 +35,7 @@ function phaseAvgPct(items: MilestoneItem[]): number {
 export function SummaryCards({
   project, audits, onOpenSchedule, onOpenAudits, onOpenPresets,
 }: SummaryCardsProps) {
-  const latestAudit = audits.length ? audits[audits.length - 1] : null;
+  const latestAudit = audits[0] ?? null;
   const typeMeta = PROJECT_TYPE_META[resolveProjectType(project.project_type)];
   const greyAvg = phaseAvgPct(project.milestones.filter((m) => m.phase !== "terminaciones"));
   const finAvg = phaseAvgPct(project.milestones.filter((m) => m.phase === "terminaciones"));

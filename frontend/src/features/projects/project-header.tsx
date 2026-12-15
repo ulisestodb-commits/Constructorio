@@ -37,7 +37,7 @@ export function ProjectHeader({
   }
 
   return (
-    <header className="border-b border-[#E7E5E4] bg-white px-4 py-4 sm:px-8">
+    <header className="relative z-10 border-b border-[#E7E5E4] bg-white px-4 py-4 sm:px-8">
       <div className="mx-auto flex max-w-6xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <button
@@ -74,7 +74,7 @@ export function ProjectHeader({
           </button>
           <button
             type="button" onClick={onGoToUploadAudit}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#C2410C] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#9A3412]"
+            className="relative z-10 inline-flex min-h-[40px] cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-xl bg-[#C2410C] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#9A3412] active:scale-[0.98]"
           >
             <Plus className="h-3.5 w-3.5" /> Cargar Auditoría
           </button>

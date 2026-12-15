@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/features/auth/auth-context";
 import { useRequireAuth } from "@/features/auth/use-require-auth";
 import { listAudits } from "@/features/audits/audits-api";
-import { AuditsTab, sortAuditsChronologically } from "@/features/audits/audits-tab";
+import { AuditsTab, sortAuditsNewestFirst } from "@/features/audits/audits-tab";
 import { WorkspaceSidebar, type WorkspaceTab } from "@/features/navigation/sidebar";
 import { listPresets } from "@/features/presets/presets-api";
 import { PresetsTab } from "@/features/presets/presets-tab";
@@ -32,6 +32,7 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
   const { signOut } = useAuth();
   const { user, loading: authLoading } = useRequireAuth();
   const [tab, setTab] = useState<WorkspaceTab>("schedule");
+  const [auditScrollNonce, setAuditScrollNonce] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -54,11 +55,23 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
     return () => window.clearTimeout(timer);
   }, [saveNotice]);
 
+  useEffect(() => {
+    if (auditScrollNonce === 0 || tab !== "audits") return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById("audit-upload-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [auditScrollNonce, tab]);
+
+  const handleGoToUploadAudit = useCallback(() => {
+    setMobileOpen(false);
+    setTab("audits");
+    setAuditScrollNonce((n) => n + 1);
+  }, []);
+
   const handleProjectSaved = useCallback(
     async (updated: ProjectSummary) => {
-      setAllProjects((prev) =>
-        prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
-      );
+      setAllProjects((prev) => prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
       setProject((prev) => (prev ? { ...prev, ...updated } : prev));
       await refreshProjectOnly();
       setSaveNotice("Proyecto actualizado correctamente.");
@@ -74,7 +87,7 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
         if (!cancelled) {
           setProject(detail);
           setPresets(catalog);
-          setAudits(sortAuditsChronologically(auditList));
+          setAudits(sortAuditsNewestFirst(auditList));
           setAllProjects(projectList);
         }
       })
@@ -102,45 +115,32 @@ export function ProjectWorkspaceClient({ id }: { id: string }) {
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <ProjectHeader
-          project={project}
-          onOpenMobileMenu={() => setMobileOpen(true)}
-          onRefreshProject={refreshProjectOnly}
-          onGoToUploadAudit={() => setTab("audits")}
+          project={project} onOpenMobileMenu={() => setMobileOpen(true)}
+          onRefreshProject={refreshProjectOnly} onGoToUploadAudit={handleGoToUploadAudit}
           onEditProject={() => setEditProjectOpen(true)}
         />
         <div className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 sm:px-8">
           {saveNotice ? <ProjectSaveNotice message={saveNotice} onDismiss={() => setSaveNotice(null)} /> : null}
           <SummaryCards
             project={project} audits={audits}
-            onOpenSchedule={() => setTab("schedule")}
-            onOpenAudits={() => setTab("audits")}
+            onOpenSchedule={() => setTab("schedule")} onOpenAudits={handleGoToUploadAudit}
             onOpenPresets={() => setTab("presets")}
           />
           <WorkspaceTabBody
             tab={tab} project={project} presets={presets} audits={audits}
             onProjectChange={setProject} onAuditsChange={setAudits} onRefreshProject={refreshProjectOnly}
             onPresetCreated={(p) => setPresets((prev) => [...prev, p])}
-            onPresetUpdated={(p) => {
-              setPresets((prev) => prev.map((item) => (item.id === p.id ? p : item)));
-              void refreshProjectOnly();
-            }}
+            onPresetUpdated={(p) => { setPresets((prev) => prev.map((item) => (item.id === p.id ? p : item))); void refreshProjectOnly(); }}
             onCatalogReplaced={(catalog) => { setPresets(catalog); void refreshProjectOnly(); }}
           />
         </div>
       </div>
       {editProjectOpen ? (
-        <EditProjectModal
-          project={project}
-          onClose={() => setEditProjectOpen(false)}
-          onSaved={handleProjectSaved}
-        />
+        <EditProjectModal project={project} onClose={() => setEditProjectOpen(false)} onSaved={handleProjectSaved} />
       ) : null}
       <CreateProjectModal
         open={newProjectOpen} onClose={() => setNewProjectOpen(false)}
-        onCreated={(created) => {
-          setAllProjects((prev) => [created, ...prev]);
-          router.push(`/projects/${created.id}`);
-        }}
+        onCreated={(created) => { setAllProjects((prev) => [created, ...prev]); router.push(`/projects/${created.id}`); }}
       />
     </div>
   );
@@ -173,12 +173,9 @@ function WorkspaceTabBody({
       </div>
       <div className={tab === "audits" ? "" : "hidden"}>
         <AuditsTab
-          projectId={project.id}
-          projectType={resolveProjectType(project.project_type)}
-          milestones={project.milestones}
-          audits={audits}
-          onAuditsChange={onAuditsChange}
-          onAuditChanged={onRefreshProject}
+          projectId={project.id} projectType={resolveProjectType(project.project_type)}
+          milestones={project.milestones} audits={audits}
+          onAuditsChange={onAuditsChange} onAuditChanged={onRefreshProject}
         />
       </div>
     </>

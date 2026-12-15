@@ -103,7 +103,7 @@ class SupabaseAuditsRepository:
 
     def list_audits(self, project_id: UUID) -> list[s.AuditResponse]:
         q = self._tbl("audits").select("*").eq("project_id", str(project_id))  # type: ignore[attr-defined]
-        res = q.order("audit_date").order("created_at").execute()
+        res = q.order("audit_date", desc=True).order("created_at", desc=True).execute()
         return [s.AuditResponse.model_validate(row) for row in res.data]
 
     def get_latest_completed_audit(
