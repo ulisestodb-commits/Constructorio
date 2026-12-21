@@ -11,6 +11,7 @@ import {
   type AuthMode,
 } from "@/features/auth/auth-service";
 import { GoogleAuthButton } from "@/features/auth/google-auth-button";
+import { trackCompleteRegistration } from "@/lib/analytics/meta-pixel";
 
 function useLoginHandlers(
   mode: AuthMode,
@@ -42,6 +43,7 @@ function useLoginHandlers(
     setSubmitting(true);
     try {
       const confirmationMsg = await authenticateWithEmail(mode, email, password);
+      if (mode === "register") trackCompleteRegistration();
       if (confirmationMsg) setInfo(confirmationMsg);
       else router.replace("/projects");
     } catch (err) {
@@ -54,8 +56,8 @@ function useLoginHandlers(
   return { submitting, googleLoading, handleGoogleLogin, handleSubmit };
 }
 
-export function LoginForm() {
-  const [mode, setMode] = useState<AuthMode>("login");
+export function LoginForm({ initialMode = "login" }: { initialMode?: AuthMode }) {
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);

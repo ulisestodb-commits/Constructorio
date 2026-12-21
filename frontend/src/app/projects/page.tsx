@@ -6,6 +6,7 @@ import { useRequireAuth } from "@/features/auth/use-require-auth";
 import { CreateProjectModal } from "@/features/projects/create-project-modal";
 import { ProjectCard } from "@/features/projects/project-card";
 import { listProjects } from "@/features/projects/projects-api";
+import { trackNewUserRegistrationIfEligible } from "@/lib/analytics/meta-pixel";
 import type { ProjectSummary } from "@/lib/types";
 
 export default function ProjectsPage() {
@@ -17,6 +18,7 @@ export default function ProjectsPage() {
 
   useEffect(() => {
     if (!user) return;
+    trackNewUserRegistrationIfEligible(user);
     listProjects()
       .then((items) => setProjects(items))
       .catch((err) => setError(err instanceof Error ? err.message : "Error al cargar obras."))

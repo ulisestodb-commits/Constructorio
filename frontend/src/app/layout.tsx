@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { Inter } from "next/font/google";
 import { AppNavbar } from "@/features/auth/app-navbar";
 import { AuthProvider } from "@/features/auth/auth-context";
+import { MetaPixel } from "@/components/analytics/meta-pixel";
 import "./globals.css";
 
 const inter = Inter({
@@ -54,6 +55,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="es" className={`${inter.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col bg-[#FAFAF9] text-[#1C1917]">
         <AuthProvider>
+          <Suspense fallback={null}>
+            <MetaPixel />
+          </Suspense>
           <Suspense fallback={null}>
             <AppNavbar />
           </Suspense>

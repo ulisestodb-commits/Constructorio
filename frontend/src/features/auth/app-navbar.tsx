@@ -7,7 +7,7 @@ import { LogOut } from "lucide-react";
 import { useAuth } from "@/features/auth/auth-context";
 import { BrandLogoMark } from "@/features/navigation/brand-mark";
 
-const HIDDEN_NAVBAR_PATHS = new Set(["/login", "/privacidad", "/terminos"]);
+const HIDDEN_NAVBAR_PATHS = new Set(["/", "/login", "/privacidad", "/terminos"]);
 
 export function AppNavbar() {
   const { user, signOut } = useAuth();
