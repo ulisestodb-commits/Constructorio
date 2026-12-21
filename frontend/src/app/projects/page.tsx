@@ -17,14 +17,21 @@ export default function ProjectsPage() {
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
+  const userId = user?.id;
+  const userCreatedAt = user?.created_at;
+
   useEffect(() => {
-    if (!user) return;
-    trackNewUserRegistrationIfEligible(user);
+    if (!userId || !userCreatedAt) return;
+    trackNewUserRegistrationIfEligible({ id: userId, created_at: userCreatedAt });
+  }, [userId, userCreatedAt]);
+
+  useEffect(() => {
+    if (!userId) return;
     listProjects()
       .then((items) => setProjects(items))
       .catch((err) => setError(err instanceof Error ? err.message : "Error al cargar obras."))
       .finally(() => setLoading(false));
-  }, [user]);
+  }, [userId]);
 
   if (authLoading || !user) {
     return <div className="p-10 text-center text-sm text-slate-500">Verificando sesión...</div>;

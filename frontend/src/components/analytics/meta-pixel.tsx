@@ -3,24 +3,32 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import Script from "next/script";
-import { META_PIXEL_ID, trackPageView } from "@/lib/analytics/meta-pixel";
+import {
+  ALLOWED_PIXEL_HOSTNAME,
+  META_PIXEL_ID,
+  isAllowedPixelHost,
+  trackPageView,
+} from "@/lib/analytics/meta-pixel";
 
 export function MetaPixel() {
   const pathname = usePathname();
-  const isFirstRender = useRef(true);
+  const lastTrackedPath = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!META_PIXEL_ID) return;
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
+    if (!META_PIXEL_ID || !isAllowedPixelHost()) return;
+    if (lastTrackedPath.current === null) {
+      lastTrackedPath.current = pathname;
       return;
     }
+    if (lastTrackedPath.current === pathname) return;
+    lastTrackedPath.current = pathname;
     trackPageView();
   }, [pathname]);
 
   if (!META_PIXEL_ID) return null;
 
   const initScript = [
+    `if(window.location.hostname==='${ALLOWED_PIXEL_HOSTNAME}'){`,
     "!function(f,b,e,v,n,t,s)",
     "{if(f.fbq)return;n=f.fbq=function(){n.callMethod?",
     "n.callMethod.apply(n,arguments):n.queue.push(arguments)};",
@@ -31,6 +39,7 @@ export function MetaPixel() {
     "'https://connect.facebook.net/en_US/fbevents.js');",
     `fbq('init', '${META_PIXEL_ID}');`,
     "fbq('track', 'PageView');",
+    "}",
   ].join("");
 
   return (
