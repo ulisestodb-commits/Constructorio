@@ -12,6 +12,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import { FAQ_ITEMS, VALUE_CARDS } from "@/components/landing/landing-data";
+import {
+  LandingFaqWhatsAppHint,
+  LandingSocialButtons,
+} from "@/components/ui/social-links";
 
 const CARD_ICONS: Readonly<Record<string, typeof LayoutGrid>> = {
   board: LayoutGrid,
@@ -50,6 +54,7 @@ export function LandingValueGrid() {
           );
         })}
       </div>
+      <LandingFaqWhatsAppHint />
     </section>
   );
 }
@@ -111,6 +116,7 @@ export function LandingFaq() {
           );
         })}
       </div>
+      <LandingFaqWhatsAppHint />
     </section>
   );
 }
@@ -135,8 +141,8 @@ export function LandingFinalCtaFooter() {
           </Link>
         </div>
 
-        <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-[#2E2C29] pt-6 text-xs text-[#A39E98] sm:flex-row">
-          <p className="font-medium text-[#F7F5F2]">@constructorioAR</p>
+        <div className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-[#2E2C29] pt-6 text-xs text-[#A39E98] sm:flex-row">
+          <LandingSocialButtons />
           <div className="flex items-center gap-4">
             <Link href="/privacidad" className="transition hover:text-[#F7F5F2]">
               Privacidad

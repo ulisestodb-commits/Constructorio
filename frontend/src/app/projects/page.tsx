@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { useRequireAuth } from "@/features/auth/use-require-auth";
+import { ProjectsSocialFooter } from "@/components/ui/social-links";
 import { CreateProjectModal } from "@/features/projects/create-project-modal";
 import { ProjectCard } from "@/features/projects/project-card";
 import { listProjects } from "@/features/projects/projects-api";
@@ -37,6 +38,7 @@ export default function ProjectsPage() {
         open={modalOpen} onClose={() => setModalOpen(false)}
         onCreated={(created) => setProjects((prev) => [created, ...prev])}
       />
+      <ProjectsSocialFooter />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   PanelLeftClose, PanelLeftOpen, Plus, Settings, X,
 } from "lucide-react";
 import { BrandLogoMark } from "@/features/navigation/brand-mark";
+import { SidebarSocialLinks } from "@/components/ui/social-links";
 import { PROJECT_STATUS_META } from "@/features/projects/status-badges";
 import type { ProjectDetail, ProjectSummary } from "@/lib/types";
 
@@ -189,6 +190,7 @@ function SidebarFooter({
           <LogOut className="h-3.5 w-3.5" />
         </button>
       </div>
+      <SidebarSocialLinks collapsed={collapsed} />
     </div>
   );
 }
